@@ -1,0 +1,579 @@
+import argparse
+import os
+import re
+import sys
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urljoin, urlparse, parse_qs
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
+
+import requests
+from bs4 import BeautifulSoup
+from ebooklib import epub
+from playwright_stealth import Stealth
+
+BROWSER_PROFILE_DIR = os.path.join(os.path.dirname(__file__), "browser_profile")
+
+
+def parse_cookies(cookie_str: str, url: str) -> list[dict]:
+    if not cookie_str:
+        return []
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    domain = parsed.hostname
+    cookies = []
+    for pair in cookie_str.split(";"):
+        pair = pair.strip()
+        if "=" in pair:
+            name, value = pair.split("=", 1)
+            cookies.append({
+                "name": name.strip(),
+                "value": value.strip(),
+                "domain": domain,
+                "path": "/",
+            })
+    return cookies
+
+
+def fetch_page_html(url: str, delay: float = 0, use_js: bool = False, browser_context=None, headless: bool = True, cdp_url: str = None, cookies: str = "") -> str:
+    if use_js:
+        if cdp_url:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.connect_over_cdp(cdp_url)
+                context = browser.contexts[0] if browser.contexts else browser.new_context()
+                page = context.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=10000)
+                except:
+                    pass
+                if delay > 0:
+                    time.sleep(delay)
+                html = page.content()
+                page.close()
+                return html
+        else:
+            from patchright.sync_api import sync_playwright
+            os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
+            with sync_playwright() as p:
+                context = p.chromium.launch_persistent_context(
+                    BROWSER_PROFILE_DIR,
+                    headless=headless,
+                    viewport={"width": 1920, "height": 1080},
+                )
+                if cookies:
+                    parsed_cookies = parse_cookies(cookies, url)
+                    if parsed_cookies:
+                        context.add_cookies(parsed_cookies)
+                page = context.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=10000)
+                except:
+                    pass
+                if delay > 0:
+                    print(f"Waiting {delay}s for JS content...")
+                    time.sleep(delay)
+                html = page.content()
+                page.close()
+                context.close()
+            return html
+    else:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        }
+        if cookies:
+            headers["Cookie"] = cookies
+        resp = requests.get(url, headers=headers, timeout=30)
+        resp.raise_for_status()
+        resp.encoding = resp.apparent_encoding
+        if delay > 0:
+            print(f"Waiting {delay}s...")
+            time.sleep(delay)
+            resp = requests.get(url, headers=headers, timeout=30)
+            resp.raise_for_status()
+            resp.encoding = resp.apparent_encoding
+        return resp.text
+
+
+def extract_content(html: str, selector: str, base_url: str) -> tuple[str, str]:
+    soup = BeautifulSoup(html, "lxml")
+    title_tag = soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else "Untitled"
+    elements = soup.select(selector)
+    if not elements:
+        print(f"Warning: selector '{selector}' matched 0 elements", file=sys.stderr)
+        return title, "<p>No content found.</p>"
+    parts = []
+    for el in elements:
+        for img in el.find_all("img"):
+            src = img.get("src")
+            if src:
+                img["src"] = urljoin(base_url, src)
+        for a in el.find_all("a"):
+            href = a.get("href")
+            if href:
+                a["href"] = urljoin(base_url, href)
+        parts.append(str(el))
+    return title, "\n".join(parts)
+
+
+def download_image(url: str) -> bytes | None:
+    try:
+        resp = requests.get(url, timeout=15)
+        resp.raise_for_status()
+        return resp.content
+    except Exception:
+        return None
+
+
+def create_epub_single(title: str, html_content: str, base_url: str, output: str):
+    book = epub.EpubBook()
+    book.set_identifier(str(uuid.uuid4()))
+    book.set_title(title)
+    book.set_language("en")
+    book.add_author("WebToEpub")
+
+    soup = BeautifulSoup(html_content, "lxml")
+    images = soup.find_all("img")
+    for i, img in enumerate(images):
+        src = img.get("src", "")
+        if not src or not src.startswith("http"):
+            continue
+        ext = os.path.splitext(src.split("?")[0])[1] or ".jpg"
+        fname = f"images/img_{i}{ext}"
+        data = download_image(src)
+        if data:
+            book.add_item(epub.EpubItem(uid=f"img_{i}", file_name=fname, media_type=f"image/{ext.lstrip('.')}", content=data))
+            img["src"] = fname
+
+    style = epub.EpubItem(
+        uid="style",
+        file_name="style/default.css",
+        media_type="text/css",
+        content=b"body { font-family: serif; line-height: 1.6; } img { max-width: 100%; }",
+    )
+    book.add_item(style)
+
+    chapter = epub.EpubHtml(title=title, file_name="chapter_1.xhtml", lang="en")
+    chapter.content = f"<html><head><link rel='stylesheet' href='style/default.css'/></head><body>{str(soup)}</body></html>"
+    book.add_item(chapter)
+
+    book.toc = [chapter]
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", chapter]
+
+    epub.write_epub(output, book)
+    print(f"Saved: {output}")
+
+
+def get_all_pagination_pages(base_url: str, use_js: bool = False, max_pages: int = 0, browser_context=None, chapter_list_selector: str = 'a[href*="chuong="]', cookies: str = "") -> list[tuple[str, str]]:
+    parsed = urlparse(base_url)
+    params = parse_qs(parsed.query)
+    page_param = None
+    for key in params:
+        if "page" in key.lower():
+            page_param = key
+            break
+    
+    req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+    if cookies:
+        req_headers["Cookie"] = cookies
+    
+    stealth = Stealth() if use_js else None
+    
+    if not page_param:
+        print(f"  No pagination detected, fetching single page: {base_url}", flush=True)
+        if use_js:
+            if browser_context:
+                print(f"  Loading page with browser...", flush=True)
+                page = browser_context.new_page()
+                stealth.apply_stealth_sync(page)
+                try:
+                    page.goto(base_url, wait_until="domcontentloaded", timeout=30000)
+                    print(f"  Page loaded, waiting for network idle...", flush=True)
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=10000)
+                    except:
+                        print(f"  Network idle timeout, continuing...", flush=True)
+                    html = page.content()
+                    
+                    # Check for Cloudflare
+                    if "Just a moment" in html or "challenges.cloudflare.com" in html:
+                        print(f"  ERROR: Cloudflare challenge detected!", flush=True)
+                        print(f"  Please visit {base_url} in your browser first.", flush=True)
+                        raise Exception("Cloudflare blocking")
+                    
+                    print(f"  Got HTML: {len(html)} chars", flush=True)
+                except Exception as e:
+                    print(f"  Error loading page: {e}", flush=True)
+                    html = "<html><body>Error loading page</body></html>"
+                finally:
+                    page.close()
+            else:
+                from playwright.sync_api import sync_playwright
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=True)
+                    context = browser.new_context()
+                    page = context.new_page()
+                    stealth.apply_stealth_sync(page)
+                    try:
+                        page.goto(base_url, wait_until="domcontentloaded", timeout=30000)
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=10000)
+                        except:
+                            pass
+                        html = page.content()
+                    except Exception as e:
+                        print(f"  Error loading page: {e}", flush=True)
+                        html = "<html><body>Error loading page</body></html>"
+                    browser.close()
+        else:
+            resp = requests.get(base_url, headers=req_headers, timeout=30)
+            html = resp.text
+        print(f"  Returning 1 page", flush=True)
+        return [(base_url, html)]
+
+    pages = []
+    page_num = 1
+    empty_pages = 0
+    if use_js:
+        if browser_context:
+            while True:
+                if max_pages > 0 and len(pages) >= max_pages:
+                    print(f"  Reached max pages limit ({max_pages})")
+                    break
+                params[page_param] = [str(page_num)]
+                new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
+                new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
+                print(f"  Checking page {page_num}...")
+                pg = browser_context.new_page()
+                stealth.apply_stealth_sync(pg)
+                pg.goto(new_url, wait_until="networkidle", timeout=60000)
+                html = pg.content()
+                pg.close()
+                soup = BeautifulSoup(html, "lxml")
+                chapter_links = soup.select(chapter_list_selector)
+                chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
+                if chapter_count == 0:
+                    empty_pages += 1
+                    if empty_pages >= 2:
+                        break
+                else:
+                    empty_pages = 0
+                    pages.append((new_url, html))
+                    print(f"    Found {chapter_count} chapters")
+                page_num += 1
+        else:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context()
+                while True:
+                    if max_pages > 0 and len(pages) >= max_pages:
+                        print(f"  Reached max pages limit ({max_pages})")
+                        break
+                    params[page_param] = [str(page_num)]
+                    new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
+                    new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
+                    print(f"  Checking page {page_num}...")
+                    pg = context.new_page()
+                    stealth.apply_stealth_sync(pg)
+                    pg.goto(new_url, wait_until="networkidle", timeout=60000)
+                    html = pg.content()
+                    pg.close()
+                    soup = BeautifulSoup(html, "lxml")
+                    chapter_links = soup.select(chapter_list_selector)
+                    chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
+                    if chapter_count == 0:
+                        empty_pages += 1
+                        if empty_pages >= 2:
+                            break
+                    else:
+                        empty_pages = 0
+                        pages.append((new_url, html))
+                        print(f"    Found {chapter_count} chapters")
+                    page_num += 1
+                browser.close()
+    else:
+        while True:
+            if max_pages > 0 and len(pages) >= max_pages:
+                print(f"  Reached max pages limit ({max_pages})")
+                break
+            params[page_param] = [str(page_num)]
+            new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
+            new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
+            print(f"  Checking page {page_num}...")
+            resp = requests.get(new_url, headers=req_headers, timeout=30)
+            if resp.status_code != 200:
+                break
+            html = resp.text
+            soup = BeautifulSoup(html, "lxml")
+            chapter_links = soup.select(chapter_list_selector)
+            chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
+            if chapter_count == 0:
+                empty_pages += 1
+                if empty_pages >= 2:
+                    break
+            else:
+                empty_pages = 0
+                pages.append((new_url, html))
+                print(f"    Found {chapter_count} chapters")
+            page_num += 1
+    return pages
+
+
+def extract_chapter_links(html: str, base_url: str, chapter_list_selector: str = 'a[href*="chuong="]') -> list[tuple[str, str]]:
+    soup = BeautifulSoup(html, "lxml")
+    links = soup.select(chapter_list_selector)
+    result = []
+    seen = set()
+    for a in links:
+        href = a.get("href", "")
+        if not href or href in seen:
+            continue
+        full_url = urljoin(base_url, href)
+        text = a.get_text(strip=True)
+        if not text:
+            continue
+        if not re.search(r"chương|chapter|\d+", text, re.IGNORECASE):
+            continue
+        seen.add(href)
+        result.append((full_url, text or f"Chapter {len(result)+1}"))
+    return result
+
+
+def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], output: str):
+    book = epub.EpubBook()
+    book.set_identifier(str(uuid.uuid4()))
+    book.set_title(book_title)
+    book.set_language("vi")
+    book.add_author("WebToEpub")
+
+    style = epub.EpubItem(
+        uid="style",
+        file_name="style/default.css",
+        media_type="text/css",
+        content=b"body { font-family: serif; line-height: 1.6; } img { max-width: 100%; }",
+    )
+    book.add_item(style)
+
+    epub_chapters = []
+    for i, (ch_title, ch_html, _) in enumerate(chapters):
+        ch = epub.EpubHtml(title=ch_title, file_name=f"chapter_{i+1}.xhtml", lang="vi")
+        ch.content = f"<html><head><link rel='stylesheet' href='style/default.css'/></head><body>{ch_html}</body></html>"
+        book.add_item(ch)
+        epub_chapters.append(ch)
+
+    book.toc = epub_chapters
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav"] + epub_chapters
+
+    epub.write_epub(output, book)
+    print(f"Saved: {output} ({len(chapters)} chapters)")
+
+
+def fetch_chapter(ch_url: str, ch_name: str, content_selector: str, delay: float, use_js: bool, browser_context=None, cookies: str = "") -> tuple[str, str, str]:
+    html = fetch_page_html(ch_url, delay=delay, use_js=use_js, browser_context=browser_context, cookies=cookies)
+    title, content = extract_content(html, content_selector, ch_url)
+    return (ch_name, content, ch_url, title)
+
+
+def crawl_mode(index_url: str, content_selector: str, output: str, delay: float, use_js: bool, max_pages: int = 0, max_workers: int = 5, chapter_list_selector: str = 'a[href*="chuong="]', headless: bool = True, cdp_url: str = None, cookies: str = "", progress_callback=None):
+    print(f"Crawling from: {index_url}", flush=True)
+    print("Finding all pages...", flush=True)
+    
+    book_title = ""
+    chapters_data = []
+    
+    if use_js:
+        from playwright.sync_api import sync_playwright
+        stealth = Stealth()
+        with sync_playwright() as p:
+            if cdp_url:
+                browser = p.chromium.connect_over_cdp(cdp_url)
+                context = browser.contexts[0] if browser.contexts else browser.new_context()
+            else:
+                os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
+                context = p.chromium.launch_persistent_context(
+                    BROWSER_PROFILE_DIR,
+                    headless=headless,
+                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    viewport={"width": 1920, "height": 1080},
+                )
+            
+            if cookies:
+                parsed_cookies = parse_cookies(cookies, index_url)
+                if parsed_cookies:
+                    context.add_cookies(parsed_cookies)
+                    print(f"Injected {len(parsed_cookies)} cookies", flush=True)
+            
+            pages = get_all_pagination_pages(index_url, use_js=True, max_pages=max_pages, browser_context=context, chapter_list_selector=chapter_list_selector)
+            print(f"Found {len(pages)} pages", flush=True)
+            
+            all_chapters = []
+            for page_url, html in pages:
+                # Check for Cloudflare block
+                if "Just a moment" in html or "challenges.cloudflare.com" in html or "Performing security verification" in html:
+                    print(f"ERROR: Cloudflare is blocking the request!", flush=True)
+                    print(f"Please visit {page_url} in your browser first to pass Cloudflare verification.", flush=True)
+                    print(f"Then try again.", flush=True)
+                    raise Exception("Cloudflare blocking - please visit the page in browser first")
+                
+                links = extract_chapter_links(html, page_url, chapter_list_selector)
+                all_chapters.extend(links)
+                print(f"  {page_url}: {len(links)} chapters", flush=True)
+            
+            print(f"\nTotal chapters to download: {len(all_chapters)}", flush=True)
+            print(f"Fetching with pool of {max_workers} pages...", flush=True)
+            
+            # Pool pattern: tạo sẵn N pages, reuse cho từng batch
+            pool_size = min(max_workers, len(all_chapters))
+            pool = []
+            for _ in range(pool_size):
+                page = context.new_page()
+                stealth.apply_stealth_sync(page)
+                pool.append(page)
+            
+            results = [None] * len(all_chapters)
+            
+            # Xử lý theo batch
+            for batch_start in range(0, len(all_chapters), pool_size):
+                batch_end = min(batch_start + pool_size, len(all_chapters))
+                batch = all_chapters[batch_start:batch_end]
+                
+                # Load batch vào pool
+                for i, (page, (ch_url, ch_name)) in enumerate(zip(pool, batch)):
+                    global_idx = batch_start + i
+                    if progress_callback:
+                        progress_callback(global_idx + 1, len(all_chapters), ch_name)
+                    else:
+                        print(f"[{global_idx + 1}/{len(all_chapters)}] {ch_name}", flush=True)
+                    
+                    # Thử optimized method trước (nhanh hơn)
+                    page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
+                    page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
+                    
+                    # Kiểm tra có bị Cloudflare block không
+                    html_check = page.content()
+                    has_cloudflare = "Just a moment" in html_check or "challenges.cloudflare.com" in html_check
+                    
+                    if has_cloudflare:
+                        # Nếu có Cloudflare, dùng networkidle và đợi lâu hơn
+                        print(f"  ⚠️  Cloudflare detected, using networkidle...", flush=True)
+                        page.goto(ch_url, wait_until="networkidle", timeout=60000)
+                    else:
+                        # Nếu không có Cloudflare, dùng optimized method
+                        try:
+                            page.wait_for_selector(content_selector, state='attached', timeout=10000)
+                            page.wait_for_function(f"""
+                                () => {{
+                                    const el = document.querySelector('{content_selector}');
+                                    if (!el) return false;
+                                    const text = el.innerText.trim();
+                                    return text.length > 100 && !text.includes('Đang tải') && !text.includes('bật JavaScript');
+                                }}
+                            """, timeout=15000)
+                        except:
+                            # Fallback: đợi thêm 2s
+                            page.wait_for_timeout(2000)
+                    
+                    if delay > 0:
+                        time.sleep(delay)
+                
+                # Extract content từ batch
+                for i, (page, (ch_url, ch_name)) in enumerate(zip(pool, batch)):
+                    global_idx = batch_start + i
+                    html = page.content()
+                    title, content = extract_content(html, content_selector, ch_url)
+                    results[global_idx] = (ch_name, content, ch_url, title)
+            
+            # Đóng pool
+            for page in pool:
+                page.close()
+            
+            if cdp_url:
+                browser.close()
+            else:
+                context.close()
+            
+            for ch_name, content, ch_url, title in results:
+                chapters_data.append((ch_name, content, ch_url))
+                if len(chapters_data) == 1:
+                    book_title = title
+    else:
+        pages = get_all_pagination_pages(index_url, use_js=False, max_pages=max_pages, chapter_list_selector=chapter_list_selector, cookies=cookies)
+        print(f"Found {len(pages)} pages", flush=True)
+        
+        all_chapters = []
+        for page_url, html in pages:
+            links = extract_chapter_links(html, page_url, chapter_list_selector)
+            all_chapters.extend(links)
+            print(f"  {page_url}: {len(links)} chapters", flush=True)
+        
+        print(f"\nTotal chapters to download: {len(all_chapters)}", flush=True)
+        print(f"Fetching with {max_workers} threads...", flush=True)
+        
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {executor.submit(fetch_chapter, ch_url, ch_name, content_selector, delay, False, cookies=cookies): (i, ch_url, ch_name) 
+                      for i, (ch_url, ch_name) in enumerate(all_chapters)}
+            
+            results = [None] * len(all_chapters)
+            for future in as_completed(futures):
+                i, ch_url, ch_name = futures[future]
+                try:
+                    ch_name, content, ch_url, title = future.result()
+                    results[i] = (ch_name, content, ch_url, title)
+                    if progress_callback:
+                        completed = sum(1 for r in results if r is not None)
+                        progress_callback(completed, len(all_chapters), ch_name)
+                    else:
+                        print(f"[{i+1}/{len(all_chapters)}] {ch_name}", flush=True)
+                except Exception as e:
+                    print(f"[{i+1}/{len(all_chapters)}] Error: {ch_name} - {e}", flush=True)
+                    results[i] = (ch_name, "<p>Error fetching chapter</p>", ch_url, "Error")
+            
+            for ch_name, content, ch_url, title in results:
+                chapters_data.append((ch_name, content, ch_url))
+                if len(chapters_data) == 1:
+                    book_title = title
+    
+    output = output or f"{book_title.replace(' ', '_')[:50]}.epub"
+    create_epub_multi(book_title, chapters_data, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Convert web page(s) to EPUB")
+    parser.add_argument("url", help="URL of the web page or index page")
+    parser.add_argument("selector", help="CSS selector for content element")
+    parser.add_argument("-o", "--output", default=None, help="Output EPUB file path")
+    parser.add_argument("-d", "--delay", type=float, default=0, help="Delay in seconds before extracting content")
+    parser.add_argument("--js", action="store_true", help="Use Playwright browser for JS-rendered pages")
+    parser.add_argument("--crawl", action="store_true", help="Crawl mode: download all chapters from index page")
+    parser.add_argument("--pages", type=int, default=0, help="Max pages to crawl (0 = all, default: 0)")
+    parser.add_argument("--no-headless", action="store_true", help="Show browser window (useful for solving Cloudflare)")
+    parser.add_argument("--cdp-url", type=str, default=None, help="Connect to Chrome via CDP (e.g. http://localhost:9222)")
+    args = parser.parse_args()
+
+    headless = not args.no_headless
+
+    if args.crawl:
+        crawl_mode(args.url, args.selector, args.output, args.delay, args.js, max_pages=args.pages, headless=headless, cdp_url=args.cdp_url)
+    else:
+        print(f"Fetching: {args.url}")
+        html = fetch_page_html(args.url, args.delay, args.js, headless=headless, cdp_url=args.cdp_url)
+        print(f"Extracting with selector: {args.selector}")
+        title, content = extract_content(html, args.selector, args.url)
+        print(f"Title: {title}")
+        output = args.output or f"{title.replace(' ', '_')[:50]}.epub"
+        create_epub_single(title, content, args.url, output)
+
+
+if __name__ == "__main__":
+    main()
