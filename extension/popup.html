@@ -86,8 +86,9 @@
       display: none;
     }
     .status.show { display: block; }
-    .status.info { background: #dbeafe; color: #1e40af; }
+    .status.info { background: #dbeafe; color: #1e40af; white-space: pre-wrap; }
     .status.success { background: #dcfce7; color: #166534; }
+    .status.warning { background: #fef3c7; color: #92400e; white-space: pre-wrap; }
     .status.error { background: #fee2e2; color: #991b1b; }
     .tabs {
       display: flex;
@@ -135,6 +136,17 @@
       margin-top: 8px;
       word-break: break-all;
     }
+    .retry-queue {
+      display: none;
+      margin-top: 8px;
+      max-height: 160px;
+      overflow-y: auto;
+    }
+    .retry-queue.show { display: block; }
+    .retry-item { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; font-size: 11px; }
+    .retry-item input { width: auto; margin: 2px 0 0; }
+    .retry-actions { display: flex; gap: 6px; margin-top: 8px; }
+    .retry-actions .btn { padding: 6px 8px; }
   </style>
 </head>
 <body>
@@ -180,7 +192,7 @@
   <div class="tab-content" id="tab-crawl">
     <div class="section">
       <div class="section-title">Start Crawling</div>
-      <label>Index URL</label>
+      <label>Current page URL</label>
       <input type="text" id="crawlUrl" placeholder="https://...">
       <label>Site config</label>
       <select id="crawlSite">
@@ -188,6 +200,13 @@
       </select>
       <label>Number of pages (0 = all)</label>
       <input type="number" id="crawlPages" value="0" min="0" placeholder="0">
+      <label>Output format</label>
+      <select id="crawlFormat">
+        <option value="epub" selected>EPUB (recommended)</option>
+        <option value="html">HTML</option>
+        <option value="md">Markdown</option>
+        <option value="txt">Plain text</option>
+      </select>
       <div class="checkbox-row">
         <input type="checkbox" id="crawlJs">
         <label for="crawlJs">Use browser (JS rendering)</label>
@@ -197,11 +216,15 @@
       <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#92400e;">
         💡 For Cloudflare sites: Start Chrome with <code>--remote-debugging-port=9222</code>, visit the page first, then enter <code>http://127.0.0.1:9222</code> here
       </div>
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#1e40af;">
+        <strong>Crawl All Chapters</strong> works only from a novel's main/index page. <strong>Crawl Current Chapter</strong> works only from an individual chapter page.
+      </div>
       <div class="btn-row">
-        <button class="btn btn-outline" id="btnTestCrawl">Test 1 Page</button>
-        <button class="btn btn-success" id="btnCrawl">Start Crawl</button>
+        <button class="btn btn-outline" id="btnTestCrawl">Crawl Current Chapter</button>
+        <button class="btn btn-success" id="btnCrawl">Crawl All Chapters</button>
       </div>
       <div class="status" id="crawlStatus"></div>
+      <div class="result-box retry-queue" id="retryQueue"></div>
     </div>
   </div>
 

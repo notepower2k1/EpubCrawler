@@ -19,7 +19,8 @@ This tool is created for **educational and learning purposes only**.
 - Browser extension for visual element selection
 - Cloudflare bypass via Chrome DevTools Protocol (CDP)
 - Multi-site configuration support
-- Parallel chapter downloading for faster crawling
+- Up to five concurrent CDP browser tabs for faster JavaScript crawling
+- Adaptive validation and retrying for JavaScript-rendered chapter content
 
 ## Project Structure
 
@@ -131,9 +132,10 @@ The easiest way to use this tool is with the Chrome extension and the batch file
 
 6. **Start crawling:**
    - Go to the **Crawl** tab
-   - Enter the URL of the novel's index page
+   - Open either the novel's index page or an individual chapter, then use that page's URL
    - Select the site configuration from the dropdown
-   - Click **Start Crawl**
+   - Click **Crawl All Chapters** only when the URL is the novel's main/index page
+   - Click **Crawl Current Chapter** only when the URL is an individual chapter page
    - Monitor progress in the extension popup
 
 ### For Advanced Users (CLI)
@@ -187,9 +189,15 @@ The extension popup has two tabs:
 - **Index URL**: URL of the novel's index/chapter list page
 - **Site config**: Select a saved configuration
 - **Number of pages**: How many pages to crawl (0 = all)
+- **Output format**: EPUB (default), HTML, Markdown, or plain text
 - **CDP URL**: Chrome DevTools Protocol URL (default: `http://127.0.0.1:9222`)
 - **Use browser (JS rendering)**: Enable for JavaScript-heavy sites
-- **Start Crawl**: Begin the crawling process
+- **Crawl All Chapters**: Download every chapter linked from the novel index page
+- **Crawl Current Chapter**: Download only the chapter at the current URL
+
+During a crawl, the extension reports processed, saved, skipped, and failed
+chapters separately. The **Use browser (JS rendering)** checkbox applies to the
+current job, overriding the saved site default without changing that config.
 
 ## Handling Cloudflare, Captcha, and Login
 
@@ -283,8 +291,10 @@ The Flask server provides the following endpoints:
 | POST | `/api/configs` | Save a new site configuration |
 | POST | `/api/extract` | Test content extraction |
 | POST | `/api/crawl` | Start a new crawl job |
+| POST | `/api/crawl/<job_id>/retry` | Retry selected or all queued chapters |
+| POST | `/api/chapter` | Create an EPUB from one chapter URL |
 | GET | `/api/crawl/<job_id>` | Get job status and progress |
-| GET | `/api/download/<job_id>` | Download the generated EPUB file |
+| GET | `/api/download/<job_id>` | Download the generated output file |
 
 ## Configuration Format
 
@@ -336,9 +346,23 @@ Site configurations are stored in `sites_config.json`:
 - Use the extension's element picker to generate selectors
 - Enable "Use browser (JS rendering)" for JavaScript-heavy sites
 
+### Some chapters are still loading
+
+For JavaScript crawls, the crawler waits up to 30 seconds for each chapter and
+checks its character count before extraction. The first valid chapter must have
+at least 500 characters; later chapters must have at least 25% of the rolling
+median length of previously validated chapters. Loading messages such as
+"Waiting for content to load" are always rejected.
+
+If a chapter does not pass these checks during an all-chapters crawl, it is added
+to the extension's retry queue and the crawler continues with the next chapter.
+After the initial pass, choose **Retry Selected** or **Retry All**. Recovered
+chapters are merged back into the same EPUB in their original order; unresolved
+chapters remain listed in the retry queue.
+
 ### Slow crawling
 
-- Increase the number of concurrent workers (default: 5)
+- When using CDP, the crawler uses up to five concurrent browser tabs by default
 - Reduce the delay between requests
 - Block unnecessary resources (images, fonts) - already implemented
 

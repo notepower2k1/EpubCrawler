@@ -11,6 +11,81 @@ function hideStatus(el) {
   el.className = "status";
 }
 
+function completedCrawlMessage(jobId, skippedChapters = [], completed = 0, failed = 0) {
+  const summary = `${completed} saved${failed ? `, ${failed} failed` : ""}`;
+  if (!skippedChapters.length) return `Job ${jobId} completed! ${summary}.`;
+  const urls = skippedChapters.map(chapter => `${chapter.name}: ${chapter.url}`).join('\n');
+  return `Job ${jobId} completed! ${summary}, ${skippedChapters.length} skipped:\n${urls}`;
+}
+
+async function retryQueuedChapters(jobId, urls = []) {
+  const status = $("crawlStatus");
+  try {
+    showStatus(status, "Retrying queued chapters...", "info");
+    const resp = await fetch(`${API}/crawl/${jobId}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls }),
+    });
+    const data = await resp.json();
+    if (data.error) {
+      showStatus(status, `Error: ${data.error}`, "error");
+      return;
+    }
+    $("retryQueue").className = "result-box retry-queue";
+    await chrome.storage.local.set({ currentJobId: jobId });
+    pollJob(jobId);
+  } catch (e) {
+    showStatus(status, `Error: ${e.message}`, "error");
+  }
+}
+
+function renderRetryQueue(jobId, queue = []) {
+  const container = $("retryQueue");
+  container.replaceChildren();
+  if (!queue.length) {
+    container.className = "result-box retry-queue";
+    return;
+  }
+
+  const heading = document.createElement("strong");
+  heading.textContent = `Retry queue (${queue.length})`;
+  container.appendChild(heading);
+
+  for (const chapter of queue) {
+    const row = document.createElement("label");
+    row.className = "retry-item";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = chapter.url;
+    const description = document.createElement("span");
+    description.textContent = `${chapter.name} — ${chapter.reason}`;
+    row.append(checkbox, description);
+    container.appendChild(row);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "retry-actions";
+  const retrySelected = document.createElement("button");
+  retrySelected.className = "btn btn-outline";
+  retrySelected.textContent = "Retry Selected";
+  retrySelected.addEventListener("click", () => {
+    const urls = [...container.querySelectorAll("input:checked")].map(input => input.value);
+    if (!urls.length) {
+      showStatus($("crawlStatus"), "Select one or more chapters to retry.", "error");
+      return;
+    }
+    retryQueuedChapters(jobId, urls);
+  });
+  const retryAll = document.createElement("button");
+  retryAll.className = "btn btn-success";
+  retryAll.textContent = "Retry All";
+  retryAll.addEventListener("click", () => retryQueuedChapters(jobId));
+  actions.append(retrySelected, retryAll);
+  container.appendChild(actions);
+  container.className = "result-box retry-queue show";
+}
+
 // State management
 async function saveState() {
   try {
@@ -19,6 +94,7 @@ async function saveState() {
       crawlUrl: $("crawlUrl").value,
       crawlSite: $("crawlSite").value,
       crawlPages: $("crawlPages").value,
+      crawlFormat: $("crawlFormat").value,
       crawlCdpUrl: $("crawlCdpUrl").value,
       crawlJs: $("crawlJs").checked,
       cfgSite: $("cfgSite").value,
@@ -54,6 +130,7 @@ async function restoreState() {
       if (state.crawlUrl) $("crawlUrl").value = state.crawlUrl;
       if (state.crawlSite) $("crawlSite").value = state.crawlSite;
       if (state.crawlPages) $("crawlPages").value = state.crawlPages;
+      if (state.crawlFormat) $("crawlFormat").value = state.crawlFormat;
       if (state.crawlCdpUrl) $("crawlCdpUrl").value = state.crawlCdpUrl;
       if (state.crawlJs !== undefined) $("crawlJs").checked = state.crawlJs;
       
@@ -117,7 +194,7 @@ document.querySelectorAll(".tab").forEach(tab => {
 });
 
 // Auto-save state when inputs change
-const inputFields = ['crawlUrl', 'crawlSite', 'crawlPages', 'crawlCdpUrl', 
+const inputFields = ['crawlUrl', 'crawlSite', 'crawlPages', 'crawlFormat', 'crawlCdpUrl',
                      'cfgSite', 'cfgName', 'cfgChapterList', 'cfgContent', 'cfgPagination'];
 inputFields.forEach(id => {
   const el = $(id);
@@ -233,14 +310,14 @@ $("btnTestCrawl").addEventListener("click", async () => {
     const cookies = await chrome.cookies.getAll({ domain });
     const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
     
-    showStatus(status, "Testing 1 page...", "info");
-    const resp = await fetch(`${API}/crawl`, {
+    showStatus(status, "Crawling current chapter...", "info");
+    const resp = await fetch(`${API}/chapter`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url,
         site,
-        max_pages: 1,
+        output_format: $("crawlFormat").value,
         requires_js: $("crawlJs").checked,
         delay: 2,
         cookies: cookieHeader,
@@ -255,7 +332,8 @@ $("btnTestCrawl").addEventListener("click", async () => {
     
     // Lưu job_id vào storage
     await chrome.storage.local.set({ currentJobId: data.job_id });
-    showStatus(status, `Test job started: ${data.job_id}`, "success");
+    renderRetryQueue(data.job_id, []);
+    showStatus(status, `Current chapter job started: ${data.job_id}`, "success");
     pollJob(data.job_id);
   } catch (e) {
     showStatus(status, `Error: ${e.message}`, "error");
@@ -294,7 +372,7 @@ $("btnCrawl").addEventListener("click", async () => {
     const cookies = await chrome.cookies.getAll({ domain });
     const cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
     
-    showStatus(status, "Starting crawl...", "info");
+    showStatus(status, "Crawling all chapters...", "info");
     const resp = await fetch(`${API}/crawl`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -302,6 +380,7 @@ $("btnCrawl").addEventListener("click", async () => {
         url,
         site,
         max_pages: maxPages,
+        output_format: $("crawlFormat").value,
         requires_js: $("crawlJs").checked,
         delay: 2,
         cookies: cookieHeader,
@@ -316,7 +395,8 @@ $("btnCrawl").addEventListener("click", async () => {
     
     // Lưu job_id vào storage
     await chrome.storage.local.set({ currentJobId: data.job_id });
-    showStatus(status, `Job started: ${data.job_id}`, "success");
+    renderRetryQueue(data.job_id, []);
+    showStatus(status, `All-chapters job started: ${data.job_id}`, "success");
     pollJob(data.job_id);
   } catch (e) {
     showStatus(status, `Error: ${e.message}`, "error");
@@ -344,7 +424,9 @@ async function pollJob(jobId) {
       if (data.status === "done") {
         clearInterval(interval);
         await chrome.storage.local.remove('currentJobId');
-        showStatus(status, `Job ${jobId} hoàn thành!`, "success");
+        const skipped = data.skipped_chapters || [];
+        showStatus(status, completedCrawlMessage(jobId, skipped, data.completed || 0, data.failed || 0), skipped.length || data.failed ? "warning" : "success");
+        renderRetryQueue(jobId, data.retry_queue || []);
         // Enable buttons when job completes
         setCrawlButtonsDisabled(false);
       } else if (data.status && data.status.startsWith("error")) {
@@ -364,10 +446,14 @@ async function pollJob(jobId) {
         const progress = data.progress || 0;
         const total = data.total || 0;
         const current = data.current || "";
+        const completed = data.completed || 0;
+        const skipped = data.skipped || 0;
+        const failed = data.failed || 0;
         
         if (total > 0) {
           const percent = Math.round((progress / total) * 100);
-          showStatus(status, `[${progress}/${total}] ${current} (${percent}%)`, "info");
+          const outcomes = `${completed} saved · ${skipped} skipped · ${failed} failed`;
+          showStatus(status, `[${progress}/${total}] ${current} (${percent}%)\n${outcomes}`, "info");
         } else {
           showStatus(status, `Đang chạy... ${jobId}`, "info");
         }
@@ -442,7 +528,9 @@ async function pollJob(jobId) {
         // Job đã xong hoặc lỗi, xóa khỏi storage
         await chrome.storage.local.remove('currentJobId');
         if (job.status === "done") {
-          showStatus($("crawlStatus"), `Job ${jobId} đã hoàn thành!`, "success");
+          const skipped = job.skipped_chapters || [];
+          showStatus($("crawlStatus"), completedCrawlMessage(jobId, skipped, job.completed || 0, job.failed || 0), skipped.length || job.failed ? "warning" : "success");
+          renderRetryQueue(jobId, job.retry_queue || []);
         } else if (job.status && job.status.startsWith("error")) {
           showStatus($("crawlStatus"), `Job ${jobId} bị lỗi: ${job.status}`, "error");
         }

@@ -18,11 +18,14 @@ from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 
 from web_to_epub import (
+    create_output_multi,
+    crawl_current_chapter,
     crawl_mode,
     extract_chapter_links,
     extract_content,
     fetch_page_html,
     get_all_pagination_pages,
+    retry_queued_chapters,
 )
 
 app = Flask(__name__)
@@ -34,6 +37,9 @@ OUTPUT_DIR = BASE_DIR / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 jobs = {}
+job_chapters = {}
+job_parameters = {}
+OUTPUT_FORMATS = {"epub", "html", "md", "txt"}
 
 
 def load_configs() -> dict:
@@ -97,9 +103,12 @@ def start_crawl():
     data = request.json
     site = data.get("site", "")
     url = data.get("url", "")
+    output_format = data.get("output_format", "epub").lower()
 
     if not url:
         return jsonify({"error": "Missing 'url'"}), 400
+    if output_format not in OUTPUT_FORMATS:
+        return jsonify({"error": "Unsupported output format"}), 400
 
     # Check if any job is running
     running_jobs = [jid for jid, jdata in jobs.items() if jdata.get("status") == "running"]
@@ -111,7 +120,7 @@ def start_crawl():
         cfg = configs[site]
         content_selector = cfg.get("content_selector", "body")
         chapter_list_selector = cfg.get("chapter_list_selector", 'a[href*="chuong="]')
-        requires_js = cfg.get("requires_js", False)
+        requires_js = data.get("requires_js", cfg.get("requires_js", False))
         delay = data.get("delay", 2)
         max_pages = data.get("max_pages", 0)
         cookies = data.get("cookies", "")
@@ -128,22 +137,59 @@ def start_crawl():
         return jsonify({"error": f"Site config '{site}' not found. Please create config first."}), 400
 
     job_id = str(uuid.uuid4())[:8]
-    output_file = str(OUTPUT_DIR / f"{job_id}.epub")
+    output_file = str(OUTPUT_DIR / f"{job_id}.{output_format}")
 
-    jobs[job_id] = {"status": "running", "output": output_file, "progress": 0, "total": 0, "current": ""}
+    jobs[job_id] = {
+        "status": "running",
+        "output": output_file,
+        "format": output_format,
+        "progress": 0,
+        "total": 0,
+        "current": "",
+        "completed": 0,
+        "skipped": 0,
+        "failed": 0,
+        "skipped_chapters": [],
+        "retry_queue": [],
+    }
+    job_chapters[job_id] = {}
+    job_parameters[job_id] = {
+        "content_selector": content_selector,
+        "requires_js": requires_js,
+        "delay": delay,
+        "cookies": cookies,
+        "cdp_url": cdp_url,
+    }
 
     def run_job():
         try:
             print(f"\n[Job {job_id}] Starting crawl: {url}", flush=True)
             print(f"[Job {job_id}] Site: {site}, Max pages: {max_pages}", flush=True)
             
-            def progress_callback(current, total, name):
-                jobs[job_id]["progress"] = current
-                jobs[job_id]["total"] = total
-                jobs[job_id]["current"] = name
-                print(f"[Job {job_id}] [{current}/{total}] {name}", flush=True)
+            def progress_callback(processed, total, name, outcome="success"):
+                job = jobs[job_id]
+                job["progress"] = processed
+                job["total"] = total
+                job["current"] = name
+                if outcome == "success":
+                    job["completed"] += 1
+                elif outcome == "skipped":
+                    job["skipped"] += 1
+                else:
+                    job["failed"] += 1
+                print(f"[Job {job_id}] [{processed}/{total}] {name} ({outcome})", flush=True)
+
+            def chapter_callback(index, result):
+                job_chapters[job_id][index] = result
             
-            crawl_mode(url, content_selector, output_file, delay, requires_js, max_pages=max_pages, chapter_list_selector=chapter_list_selector, cookies=cookies, cdp_url=cdp_url, progress_callback=progress_callback)
+            skipped_chapters = crawl_mode(
+                url, content_selector, output_file, delay, requires_js,
+                max_pages=max_pages, chapter_list_selector=chapter_list_selector,
+                cookies=cookies, cdp_url=cdp_url, progress_callback=progress_callback,
+                chapter_callback=chapter_callback, output_format=output_format,
+            )
+            jobs[job_id]["skipped_chapters"] = skipped_chapters
+            jobs[job_id]["retry_queue"] = skipped_chapters
             jobs[job_id]["status"] = "done"
             print(f"[Job {job_id}] Done! Saved to: {output_file}", flush=True)
         except Exception as e:
@@ -156,6 +202,137 @@ def start_crawl():
     thread = threading.Thread(target=run_job, daemon=True)
     thread.start()
 
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.route("/api/crawl/<job_id>/retry", methods=["POST"])
+def retry_failed_chapters(job_id):
+    if job_id not in jobs:
+        return jsonify({"error": "Job not found"}), 404
+    job = jobs[job_id]
+    params = job_parameters.get(job_id)
+    if not params:
+        return jsonify({"error": "Retry data is no longer available for this job"}), 400
+    if job["status"] == "running":
+        return jsonify({"error": "This job is still running"}), 400
+    if any(jdata.get("status") == "running" for jid, jdata in jobs.items() if jid != job_id):
+        return jsonify({"error": "Another job is already running. Please wait for it to finish."}), 400
+
+    data = request.json or {}
+    requested_urls = set(data.get("urls", []))
+    queue = job.get("retry_queue", [])
+    targets = [chapter for chapter in queue if not requested_urls or chapter["url"] in requested_urls]
+    if not targets:
+        return jsonify({"error": "No queued chapters match the retry request"}), 400
+
+    remaining = [chapter for chapter in queue if chapter not in targets]
+    job.update({
+        "status": "running",
+        "progress": 0,
+        "total": len(targets),
+        "current": "Retrying queued chapters",
+        "completed": 0,
+        "skipped": 0,
+        "failed": 0,
+    })
+
+    def run_retry():
+        try:
+            print(f"\n[Job {job_id}] Retrying {len(targets)} queued chapters", flush=True)
+            recovered, still_failed = retry_queued_chapters(
+                targets, params["content_selector"], params["delay"], params["requires_js"],
+                cookies=params["cookies"], cdp_url=params["cdp_url"],
+            )
+            job_chapters[job_id].update(recovered)
+            job["completed"] = len(recovered)
+            job["skipped"] = len(still_failed)
+            job["progress"] = len(targets)
+            job["current"] = "Retry complete"
+            job["retry_queue"] = remaining + still_failed
+            job["skipped_chapters"] = job["retry_queue"]
+
+            ordered_chapters = [job_chapters[job_id][index] for index in sorted(job_chapters[job_id])]
+            if not ordered_chapters:
+                raise RuntimeError("No valid chapters are available to create an EPUB")
+            book_title = ordered_chapters[0][3]
+            create_output_multi(book_title, [(name, content, url) for name, content, url, _ in ordered_chapters], job["output"], job["format"])
+            job["status"] = "done"
+        except Exception as e:
+            job["status"] = f"error: {e}"
+            print(f"[Job {job_id}] Retry error: {e}", flush=True)
+            import traceback
+            traceback.print_exc()
+
+    threading.Thread(target=run_retry, daemon=True).start()
+    return jsonify({"job_id": job_id, "status": "started"})
+
+
+@app.route("/api/chapter", methods=["POST"])
+def start_current_chapter():
+    data = request.json or {}
+    site = data.get("site", "")
+    url = data.get("url", "")
+    output_format = data.get("output_format", "epub").lower()
+
+    if not url:
+        return jsonify({"error": "Missing 'url'"}), 400
+    if output_format not in OUTPUT_FORMATS:
+        return jsonify({"error": "Unsupported output format"}), 400
+    if not site:
+        return jsonify({"error": "Missing site configuration"}), 400
+
+    running_jobs = [jid for jid, jdata in jobs.items() if jdata.get("status") == "running"]
+    if running_jobs:
+        return jsonify({"error": f"Job {running_jobs[0]} is already running. Please wait for it to finish."}), 400
+
+    configs = load_configs()
+    if site not in configs:
+        return jsonify({"error": f"Site config '{site}' not found. Please create config first."}), 400
+
+    cfg = configs[site]
+    content_selector = cfg.get("content_selector", "body")
+    requires_js = data.get("requires_js", cfg.get("requires_js", False))
+    delay = data.get("delay", 2)
+    cookies = data.get("cookies", "")
+    cdp_url = data.get("cdp_url", "")
+    if cdp_url:
+        cdp_url = cdp_url.replace("localhost", "127.0.0.1")
+        if not cdp_url.startswith(("http://", "https://")):
+            cdp_url = "http://" + cdp_url
+
+    job_id = str(uuid.uuid4())[:8]
+    output_file = str(OUTPUT_DIR / f"{job_id}.{output_format}")
+    jobs[job_id] = {
+        "status": "running",
+        "output": output_file,
+        "format": output_format,
+        "progress": 0,
+        "total": 1,
+        "current": "Current chapter",
+        "completed": 0,
+        "skipped": 0,
+        "failed": 0,
+        "skipped_chapters": [],
+    }
+
+    def run_job():
+        try:
+            print(f"\n[Job {job_id}] Crawling current chapter: {url}", flush=True)
+            crawl_current_chapter(
+                url, content_selector, output_file, delay=delay, use_js=requires_js,
+                cookies=cookies, cdp_url=cdp_url, output_format=output_format,
+            )
+            jobs[job_id]["progress"] = 1
+            jobs[job_id]["completed"] = 1
+            jobs[job_id]["status"] = "done"
+            print(f"[Job {job_id}] Done! Saved to: {output_file}", flush=True)
+        except Exception as e:
+            jobs[job_id]["status"] = f"error: {e}"
+            print(f"[Job {job_id}] Error: {e}", flush=True)
+            import traceback
+            traceback.print_exc()
+
+    threading.Thread(target=run_job, daemon=True).start()
     return jsonify({"job_id": job_id, "status": "started"})
 
 
@@ -173,7 +350,7 @@ def download_epub(job_id):
     job = jobs[job_id]
     if job["status"] != "done":
         return jsonify({"error": f"Job not done: {job['status']}"}), 400
-    return send_file(job["output"], as_attachment=True, download_name=f"{job_id}.epub")
+    return send_file(job["output"], as_attachment=True, download_name=f"{job_id}.{job.get('format', 'epub')}")
 
 
 @app.route("/api/extract", methods=["POST"])
