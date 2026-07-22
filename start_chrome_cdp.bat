@@ -1,38 +1,47 @@
 @echo off
 echo ========================================
-echo   WebToEpub - Starting
+echo   WebNovelCrawler - Starting
 echo ========================================
 echo.
 
-REM Start backend server in background
-start "WebToEpub Server" /min python server.py
+REM Start backend server in background. -u keeps log lines visible immediately.
+start "WebNovelCrawler Server" /min python -u server.py
 echo [OK] Backend server started on http://localhost:5000
 echo.
 
-REM Kill all Chrome processes
-echo Closing all Chrome windows...
-taskkill /F /IM chrome.exe >nul 2>&1
-timeout /t 2 /nobreak >nul
-echo [OK] Chrome closed.
-echo.
+REM Use a dedicated profile so the user's normal Chrome windows stay untouched.
+set "CDP_PORT=9222"
+set "CDP_PROFILE=%LOCALAPPDATA%\WebNovelCrawler\chrome-cdp-profile"
+set "CHROME_EXE=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 
-REM Create temp directory for Chrome debug profile
-if not exist "C:\temp\chrome-debug" mkdir "C:\temp\chrome-debug"
-
-REM Start Chrome with CDP
-echo Starting Chrome with CDP (port 9222)...
-start "" "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir=C:\temp\chrome-debug
-timeout /t 3 /nobreak >nul
-
-REM Verify CDP is running
-netstat -ano | findstr :9222 >nul
-if %errorlevel%==0 (
-    echo [OK] Chrome CDP is running on port 9222
-) else (
-    echo [ERROR] Chrome CDP failed to start!
+if not exist "%CHROME_EXE%" set "CHROME_EXE=%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"
+if not exist "%CHROME_EXE%" (
+    echo [ERROR] Google Chrome was not found. Update CHROME_EXE in this script.
     pause
     exit /b 1
 )
+
+if not exist "%CDP_PROFILE%" mkdir "%CDP_PROFILE%"
+
+REM If this endpoint is already running, reuse it instead of starting or closing Chrome.
+curl.exe --silent --fail http://127.0.0.1:%CDP_PORT%/json/version >nul 2>&1
+if not errorlevel 1 goto cdp_ready
+
+REM Do not kill or reuse the user's normal Chrome profile.
+echo Starting separate WebNovelCrawler CDP Chrome window (port %CDP_PORT%)...
+start "WebNovelCrawler CDP Chrome" "%CHROME_EXE%" --remote-debugging-address=127.0.0.1 --remote-debugging-port=%CDP_PORT% --user-data-dir="%CDP_PROFILE%" --new-window "%~dp0cdp_browser_home.html"
+timeout /t 3 /nobreak >nul
+
+curl.exe --silent --fail http://127.0.0.1:%CDP_PORT%/json/version >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Chrome CDP failed to start on port %CDP_PORT%!
+    pause
+    exit /b 1
+)
+
+:cdp_ready
+echo [OK] Chrome CDP is running on port %CDP_PORT%.
+echo [INFO] Your normal Chrome windows were not closed.
 
 echo.
 echo ========================================

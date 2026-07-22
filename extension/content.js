@@ -244,7 +244,7 @@
         background:white;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.2);
         padding:12px;font-family:sans-serif;">
         <div style="font-size:13px;font-weight:600;margin-bottom:8px;color:#1f2937;">
-          WebToEpub
+          WebNovelCrawler
         </div>
         <button id="wte-pick-content" style="
           width:100%;padding:8px;margin-bottom:6px;background:#2563eb;color:white;

@@ -5,10 +5,35 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
+
+
+def disable_windows_quick_edit() -> None:
+    """Prevent console text selection from pausing the Flask/crawler process."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint()
+        if handle and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            enable_extended_flags = 0x0080
+            enable_quick_edit_mode = 0x0040
+            kernel32.SetConsoleMode(
+                handle, (mode.value | enable_extended_flags) & ~enable_quick_edit_mode
+            )
+    except (AttributeError, OSError):
+        # No attached Windows console (for example, when started as a service).
+        pass
+
+
+disable_windows_quick_edit()
 
 log = logging.getLogger("werkzeug")
 log.setLevel(logging.INFO)
@@ -40,6 +65,23 @@ jobs = {}
 job_chapters = {}
 job_parameters = {}
 OUTPUT_FORMATS = {"epub", "html", "md", "txt"}
+
+
+def log_workflow_start(job_id: str, description: str) -> float:
+    """Log a workflow's wall-clock start time and return its monotonic start."""
+    print(
+        f"\n[Job {job_id}] Workflow started: {datetime.now().astimezone().isoformat(timespec='seconds')} — {description}",
+        flush=True,
+    )
+    return time.monotonic()
+
+
+def log_workflow_end(job_id: str, started_at: float, outcome: str) -> None:
+    elapsed = time.monotonic() - started_at
+    print(
+        f"[Job {job_id}] Workflow ended: {datetime.now().astimezone().isoformat(timespec='seconds')} — {outcome} ({elapsed:.1f}s)",
+        flush=True,
+    )
 
 
 def load_configs() -> dict:
@@ -104,6 +146,10 @@ def start_crawl():
     site = data.get("site", "")
     url = data.get("url", "")
     output_format = data.get("output_format", "epub").lower()
+    try:
+        cdp_tabs = max(1, min(5, int(data.get("cdp_tabs", 3))))
+    except (TypeError, ValueError):
+        return jsonify({"error": "CDP tab count must be a number from 1 to 5"}), 400
 
     if not url:
         return jsonify({"error": "Missing 'url'"}), 400
@@ -162,9 +208,10 @@ def start_crawl():
     }
 
     def run_job():
+        started_at = log_workflow_start(job_id, "all-chapters crawl")
         try:
-            print(f"\n[Job {job_id}] Starting crawl: {url}", flush=True)
-            print(f"[Job {job_id}] Site: {site}, Max pages: {max_pages}", flush=True)
+            print(f"[Job {job_id}] Starting crawl: {url}", flush=True)
+            print(f"[Job {job_id}] Site: {site}, Max pages: {max_pages}, CDP tabs: {cdp_tabs}", flush=True)
             
             def progress_callback(processed, total, name, outcome="success"):
                 job = jobs[job_id]
@@ -186,15 +233,17 @@ def start_crawl():
                 url, content_selector, output_file, delay, requires_js,
                 max_pages=max_pages, chapter_list_selector=chapter_list_selector,
                 cookies=cookies, cdp_url=cdp_url, progress_callback=progress_callback,
-                chapter_callback=chapter_callback, output_format=output_format,
+                chapter_callback=chapter_callback, output_format=output_format, cdp_tabs=cdp_tabs,
             )
             jobs[job_id]["skipped_chapters"] = skipped_chapters
             jobs[job_id]["retry_queue"] = skipped_chapters
             jobs[job_id]["status"] = "done"
             print(f"[Job {job_id}] Done! Saved to: {output_file}", flush=True)
+            log_workflow_end(job_id, started_at, "completed")
         except Exception as e:
             jobs[job_id]["status"] = f"error: {e}"
             print(f"[Job {job_id}] Error: {e}", flush=True)
+            log_workflow_end(job_id, started_at, "failed")
             import traceback
             traceback.print_exc()
             sys.stdout.flush()
@@ -237,8 +286,9 @@ def retry_failed_chapters(job_id):
     })
 
     def run_retry():
+        started_at = log_workflow_start(job_id, f"retry of {len(targets)} queued chapters")
         try:
-            print(f"\n[Job {job_id}] Retrying {len(targets)} queued chapters", flush=True)
+            print(f"[Job {job_id}] Retrying {len(targets)} queued chapters", flush=True)
             recovered, still_failed = retry_queued_chapters(
                 targets, params["content_selector"], params["delay"], params["requires_js"],
                 cookies=params["cookies"], cdp_url=params["cdp_url"],
@@ -257,9 +307,11 @@ def retry_failed_chapters(job_id):
             book_title = ordered_chapters[0][3]
             create_output_multi(book_title, [(name, content, url) for name, content, url, _ in ordered_chapters], job["output"], job["format"])
             job["status"] = "done"
+            log_workflow_end(job_id, started_at, "completed")
         except Exception as e:
             job["status"] = f"error: {e}"
             print(f"[Job {job_id}] Retry error: {e}", flush=True)
+            log_workflow_end(job_id, started_at, "failed")
             import traceback
             traceback.print_exc()
 
@@ -316,8 +368,9 @@ def start_current_chapter():
     }
 
     def run_job():
+        started_at = log_workflow_start(job_id, "current-chapter crawl")
         try:
-            print(f"\n[Job {job_id}] Crawling current chapter: {url}", flush=True)
+            print(f"[Job {job_id}] Crawling current chapter: {url}", flush=True)
             crawl_current_chapter(
                 url, content_selector, output_file, delay=delay, use_js=requires_js,
                 cookies=cookies, cdp_url=cdp_url, output_format=output_format,
@@ -326,9 +379,11 @@ def start_current_chapter():
             jobs[job_id]["completed"] = 1
             jobs[job_id]["status"] = "done"
             print(f"[Job {job_id}] Done! Saved to: {output_file}", flush=True)
+            log_workflow_end(job_id, started_at, "completed")
         except Exception as e:
             jobs[job_id]["status"] = f"error: {e}"
             print(f"[Job {job_id}] Error: {e}", flush=True)
+            log_workflow_end(job_id, started_at, "failed")
             import traceback
             traceback.print_exc()
 
@@ -379,7 +434,7 @@ def health():
 
 
 if __name__ == "__main__":
-    print("WebToEpub Server starting on http://localhost:5000")
+    print("WebNovelCrawler Server starting on http://localhost:5000")
     print("API endpoints:")
     print("  GET  /api/health")
     print("  GET  /api/configs")

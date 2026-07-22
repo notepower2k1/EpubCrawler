@@ -1,13 +1,15 @@
 import argparse
+import asyncio
 import html as html_lib
 import os
 import re
 import statistics
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.parse import urljoin, urlparse, parse_qs
+from urllib.parse import urljoin, urlparse, parse_qs, urldefrag
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -173,12 +175,31 @@ def download_image(url: str) -> bytes | None:
         return None
 
 
+def write_epub_atomically(output: str, book) -> None:
+    """Write an EPUB completely before replacing the previous export file."""
+    target = os.path.abspath(output)
+    directory = os.path.dirname(target)
+    temporary = os.path.join(directory, f".{uuid.uuid4().hex}.epub.tmp")
+    try:
+        epub.write_epub(temporary, book, {"raise_exceptions": True})
+        os.replace(temporary, target)
+    except OSError as exc:
+        try:
+            if os.path.exists(temporary):
+                os.remove(temporary)
+        except OSError:
+            pass
+        raise RuntimeError(
+            f"Could not replace '{target}'. Close any app that has the EPUB open, then retry. ({exc})"
+        ) from exc
+
+
 def create_epub_single(title: str, html_content: str, base_url: str, output: str):
     book = epub.EpubBook()
     book.set_identifier(str(uuid.uuid4()))
     book.set_title(title)
     book.set_language("en")
-    book.add_author("WebToEpub")
+    book.add_author("WebNovelCrawler")
 
     soup = BeautifulSoup(html_content, "lxml")
     images = soup.find_all("img")
@@ -210,7 +231,7 @@ def create_epub_single(title: str, html_content: str, base_url: str, output: str
     book.add_item(epub.EpubNav())
     book.spine = ["nav", chapter]
 
-    epub.write_epub(output, book)
+    write_epub_atomically(output, book)
     print(f"Saved: {output}")
 
 
@@ -395,7 +416,7 @@ def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], out
     book.set_identifier(str(uuid.uuid4()))
     book.set_title(book_title)
     book.set_language("vi")
-    book.add_author("WebToEpub")
+    book.add_author("WebNovelCrawler")
 
     style = epub.EpubItem(
         uid="style",
@@ -417,7 +438,7 @@ def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], out
     book.add_item(epub.EpubNav())
     book.spine = ["nav"] + epub_chapters
 
-    epub.write_epub(output, book)
+    write_epub_atomically(output, book)
     print(f"Saved: {output} ({len(chapters)} chapters)")
 
 
@@ -482,6 +503,30 @@ def wait_for_valid_page_content(page, content_selector: str, validated_lengths: 
     return False, last_reason, last_count, required_minimum
 
 
+async def wait_for_minimum_content_length_async(page, content_selector: str, validated_lengths: list[int], timeout_ms: int = CONTENT_WAIT_TIMEOUT_MS):
+    """Wait only for enough selected chapter text; do not inspect loading phrases."""
+    deadline = time.monotonic() + (timeout_ms / 1000)
+    last_reason = "content selector not found"
+    last_count = 0
+    required_minimum = content_minimum(validated_lengths)
+
+    while time.monotonic() < deadline:
+        try:
+            texts = await page.locator(content_selector).all_inner_texts()
+            text = normalize_content_text(" ".join(texts))
+            last_count = len(text)
+            required_minimum = content_minimum(validated_lengths)
+            if last_count >= required_minimum:
+                return True, "", last_count, required_minimum
+            last_reason = "content shorter than required minimum"
+        except Exception:
+            last_reason = "content selector not found"
+
+        await page.wait_for_timeout(500)
+
+    return False, last_reason, last_count, required_minimum
+
+
 def fetch_js_chapter_with_retry(page, ch_url: str, ch_name: str, content_selector: str, delay: float, validated_lengths: list[int], max_attempts: int = CHAPTER_FETCH_ATTEMPTS):
     """Load a chapter until its content is valid, retrying pages stuck in loading state."""
     last_reason = "unknown error"
@@ -528,23 +573,37 @@ def fetch_js_chapter_with_retry(page, ch_url: str, ch_name: str, content_selecto
     }
 
 
-def fetch_js_chapter_over_cdp(cdp_url: str, ch_url: str, ch_name: str, content_selector: str, delay: float, validated_lengths: list[int], max_attempts: int = 1):
-    """Fetch one chapter through an isolated Playwright CDP connection for thread-safe parallelism."""
-    from playwright.sync_api import sync_playwright
+def find_open_chapter_page(browser, chapter_url: str):
+    """Return the CDP page already displaying *chapter_url*, if one exists."""
+    target_url = urldefrag(chapter_url)[0]
+    for context in browser.contexts:
+        for page in context.pages:
+            if urldefrag(page.url)[0] == target_url:
+                return page
+    return None
 
-    with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(cdp_url)
-        context = browser.contexts[0] if browser.contexts else browser.new_context()
-        page = context.new_page()
-        try:
-            Stealth().apply_stealth_sync(page)
-            page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
-            return fetch_js_chapter_with_retry(
-                page, ch_url, ch_name, content_selector, delay, validated_lengths, max_attempts=max_attempts
-            )
-        finally:
-            page.close()
-            browser.close()
+
+def extract_open_js_chapter(page, ch_url: str, ch_name: str, content_selector: str, delay: float):
+    """Extract a chapter from its already-loaded reader tab without navigating it."""
+    if delay > 0:
+        page.wait_for_timeout(delay * 1000)
+
+    valid, reason, count, required_minimum = wait_for_valid_page_content(
+        page, content_selector, []
+    )
+    if not valid:
+        return None, {
+            "name": ch_name,
+            "url": ch_url,
+            "reason": reason,
+            "character_count": count,
+            "required_minimum": required_minimum,
+            "attempts": 1,
+        }
+
+    html = page.content()
+    title, content = extract_content(html, content_selector, ch_url)
+    return (ch_name, content, ch_url, title), None
 
 
 def crawl_current_chapter(url: str, content_selector: str, output: str, delay: float = 0, use_js: bool = False, headless: bool = True, cdp_url: str = None, cookies: str = "", output_format: str = "epub"):
@@ -564,6 +623,7 @@ def crawl_current_chapter(url: str, content_selector: str, output: str, delay: f
         browser = None
         context = None
         page = None
+        owns_page = False
         try:
             if cdp_url:
                 browser = p.chromium.connect_over_cdp(cdp_url)
@@ -582,12 +642,29 @@ def crawl_current_chapter(url: str, content_selector: str, output: str, delay: f
                 if parsed_cookies:
                     context.add_cookies(parsed_cookies)
 
-            page = context.new_page()
-            Stealth().apply_stealth_sync(page)
-            page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
-            result, skipped = fetch_js_chapter_with_retry(
-                page, url, "Current chapter", content_selector, delay, []
-            )
+            if cdp_url:
+                page = find_open_chapter_page(browser, url)
+                if page:
+                    result, skipped = extract_open_js_chapter(
+                        page, url, "Current chapter", content_selector, delay
+                    )
+                else:
+                    # A manually entered URL may not be open in the connected browser.
+                    page = context.new_page()
+                    owns_page = True
+                    Stealth().apply_stealth_sync(page)
+                    page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
+                    result, skipped = fetch_js_chapter_with_retry(
+                        page, url, "Current chapter", content_selector, delay, []
+                    )
+            else:
+                page = context.new_page()
+                owns_page = True
+                Stealth().apply_stealth_sync(page)
+                page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
+                result, skipped = fetch_js_chapter_with_retry(
+                    page, url, "Current chapter", content_selector, delay, []
+                )
             if skipped:
                 raise RuntimeError(
                     f"Current chapter was not ready after {skipped['attempts']} attempts: {skipped['reason']}"
@@ -600,10 +677,12 @@ def crawl_current_chapter(url: str, content_selector: str, output: str, delay: f
                 create_output_multi(title, [(title, content, url)], output, output_format)
             return []
         finally:
-            if page:
+            if page and owns_page:
                 page.close()
             if cdp_url and browser:
-                browser.close()
+                # This browser belongs to the user. Leaving the Playwright context
+                # detaches the CDP client without closing Chrome or its tabs.
+                pass
             elif context:
                 context.close()
 
@@ -666,12 +745,135 @@ def retry_queued_chapters(chapters: list[dict], content_selector: str, delay: fl
             if page:
                 page.close()
             if cdp_url and browser:
-                browser.close()
+                # Do not close the user-owned Chrome instance connected through CDP.
+                pass
             elif context:
                 context.close()
 
 
-def crawl_mode(index_url: str, content_selector: str, output: str, delay: float, use_js: bool, max_pages: int = 0, max_workers: int = 5, chapter_list_selector: str = 'a[href*="chuong="]', headless: bool = True, cdp_url: str = None, cookies: str = "", progress_callback=None, chapter_callback=None, output_format: str = "epub"):
+async def fetch_async_js_chapter(page, ch_url: str, ch_name: str, content_selector: str, delay: float, validated_lengths: list[int]):
+    """Load one CDP chapter and reject loading placeholders or short content."""
+    try:
+        await page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
+        html_check = await page.content()
+        if "Just a moment" in html_check or "challenges.cloudflare.com" in html_check:
+            print("  ⚠️  Cloudflare detected, using networkidle...", flush=True)
+            await page.goto(ch_url, wait_until="networkidle", timeout=60000)
+        if delay > 0:
+            await page.wait_for_timeout(delay * 1000)
+
+        valid, reason, count, required_minimum = await wait_for_minimum_content_length_async(
+            page, content_selector, validated_lengths
+        )
+        if not valid:
+            return None, {
+                "name": ch_name, "url": ch_url, "reason": reason,
+                "character_count": count, "required_minimum": required_minimum,
+                "attempts": 1,
+            }
+
+        html = await page.content()
+        extracted_text = selected_content_text(html, content_selector)
+        count = len(normalize_content_text(extracted_text))
+        required_minimum = content_minimum(validated_lengths)
+        if count < required_minimum:
+            return None, {
+                "name": ch_name, "url": ch_url, "reason": "content shorter than required minimum",
+                "character_count": count, "required_minimum": required_minimum,
+                "attempts": 1,
+            }
+
+        title, content = extract_content(html, content_selector, ch_url)
+        validated_lengths.append(count)
+        return (ch_name, content, ch_url, title), None
+    except Exception as exc:
+        return None, {
+            "name": ch_name, "url": ch_url, "reason": str(exc),
+            "character_count": 0, "required_minimum": content_minimum(validated_lengths),
+            "attempts": 1,
+        }
+
+
+async def fetch_cdp_chapter_pool(cdp_url: str, chapters: list[tuple[str, str]], content_selector: str, delay: float, max_workers: int, progress_callback=None, chapter_callback=None):
+    """Fetch chapters concurrently through one CDP connection and a small tab pool."""
+    from playwright.async_api import async_playwright
+
+    pool_size = min(max_workers, len(chapters))
+    queue = asyncio.Queue()
+    for index, chapter in enumerate(chapters):
+        queue.put_nowait((index, *chapter))
+
+    results = [None] * len(chapters)
+    skipped_chapters = []
+    processed = 0
+    validated_lengths = []
+    async def abort_assets(route):
+        await route.abort()
+
+    async def worker(context):
+        nonlocal processed
+        page = await context.new_page()
+        try:
+            await Stealth().apply_stealth_async(page)
+            await page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", abort_assets)
+            while True:
+                try:
+                    index, ch_url, ch_name = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+
+                result, skipped = await fetch_async_js_chapter(
+                    page, ch_url, ch_name, content_selector, delay, validated_lengths
+                )
+                if result:
+                    results[index] = result
+                    if chapter_callback:
+                        chapter_callback(index, result)
+                    outcome = "success"
+                else:
+                    skipped["index"] = index
+                    skipped_chapters.append(skipped)
+                    outcome = "skipped"
+
+                processed += 1
+                if progress_callback:
+                    progress_callback(processed, len(chapters), ch_name, outcome)
+                queue.task_done()
+        finally:
+            await page.close()
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.connect_over_cdp(cdp_url)
+        try:
+            context = browser.contexts[0] if browser.contexts else await browser.new_context()
+            print(f"Fetching concurrently with {pool_size} shared CDP tabs...", flush=True)
+            await asyncio.gather(*(worker(context) for _ in range(pool_size)))
+        finally:
+            # async_playwright() tears down the CDP client. Do not close Chrome.
+            pass
+
+    return results, skipped_chapters
+
+
+def run_async_in_dedicated_thread(coroutine_factory):
+    """Run async Playwright outside the event loop owned by sync Playwright."""
+    outcome = {}
+
+    def run():
+        try:
+            outcome["result"] = asyncio.run(coroutine_factory())
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, name="cdp-chapter-loader")
+    thread.start()
+    thread.join()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
+
+
+def crawl_mode(index_url: str, content_selector: str, output: str, delay: float, use_js: bool, max_pages: int = 0, max_workers: int = 5, chapter_list_selector: str = 'a[href*="chuong="]', headless: bool = True, cdp_url: str = None, cookies: str = "", progress_callback=None, chapter_callback=None, output_format: str = "epub", cdp_tabs: int = 3):
     print(f"Crawling from: {index_url}", flush=True)
     print("Finding all pages...", flush=True)
     
@@ -718,66 +920,80 @@ def crawl_mode(index_url: str, content_selector: str, output: str, delay: float,
                 print(f"  {page_url}: {len(links)} chapters", flush=True)
             
             print(f"\nTotal chapters to download: {len(all_chapters)}", flush=True)
-            results = [None] * len(all_chapters)
-            validated_lengths = []
+            if not all_chapters:
+                raise RuntimeError("No chapter links found")
+
             if cdp_url:
-                print(f"Fetching concurrently with {max_workers} CDP tab workers...", flush=True)
-                with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                    futures = {
-                        executor.submit(
-                            fetch_js_chapter_over_cdp,
-                            cdp_url, ch_url, ch_name, content_selector, delay, validated_lengths,
-                        ): (index, ch_url, ch_name)
-                        for index, (ch_url, ch_name) in enumerate(all_chapters)
-                    }
-                    processed = 0
-                    for future in as_completed(futures):
-                        index, ch_url, ch_name = futures[future]
-                        processed += 1
-                        try:
-                            result, skipped = future.result()
-                        except Exception as exc:
-                            result = None
-                            skipped = {
-                                "name": ch_name, "url": ch_url, "reason": str(exc),
-                                "character_count": 0, "required_minimum": 0, "attempts": 1,
-                            }
-                        if result:
-                            results[index] = result
-                            if chapter_callback:
-                                chapter_callback(index, result)
-                            outcome = "success"
-                        else:
-                            skipped["index"] = index
-                            skipped_chapters.append(skipped)
-                            outcome = "skipped"
-                        if progress_callback:
-                            progress_callback(processed, len(all_chapters), ch_name, outcome)
-            else:
-                print(f"Fetching sequentially with one browser context...", flush=True)
-                page = context.new_page()
-                stealth.apply_stealth_sync(page)
-                page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
-                for index, (ch_url, ch_name) in enumerate(all_chapters):
-                    result, skipped = fetch_js_chapter_with_retry(
-                        page, ch_url, ch_name, content_selector, delay, validated_lengths, max_attempts=1
+                # The synchronous connection above was only used to discover links.
+                # Disconnect before the one shared async CDP session loads chapters.
+                # Do not call Browser.close(): the connected Chrome is user-owned.
+                browser = None
+                results, cdp_skipped = run_async_in_dedicated_thread(
+                    lambda: fetch_cdp_chapter_pool(
+                        cdp_url, all_chapters, content_selector, delay, cdp_tabs,
+                        progress_callback=progress_callback, chapter_callback=chapter_callback,
                     )
-                    if result:
-                        results[index] = result
-                        if chapter_callback:
-                            chapter_callback(index, result)
-                        outcome = "success"
-                    else:
-                        skipped["index"] = index
-                        skipped_chapters.append(skipped)
-                        outcome = "skipped"
-                    if progress_callback:
-                        progress_callback(index + 1, len(all_chapters), ch_name, outcome)
-                page.close()
-            
-            if cdp_url:
-                browser.close()
+                )
+                skipped_chapters.extend(cdp_skipped)
             else:
+                pool_size = min(max_workers, len(all_chapters))
+                print(f"Fetching with pool of {pool_size} pages...", flush=True)
+                pool = []
+                for _ in range(pool_size):
+                    page = context.new_page()
+                    stealth.apply_stealth_sync(page)
+                    page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
+                    pool.append(page)
+
+                results = [None] * len(all_chapters)
+                try:
+                    for batch_start in range(0, len(all_chapters), pool_size):
+                        batch = all_chapters[batch_start:batch_start + pool_size]
+                        for offset, (page, (ch_url, ch_name)) in enumerate(zip(pool, batch)):
+                            index = batch_start + offset
+                            try:
+                                page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
+                                html_check = page.content()
+                                if "Just a moment" in html_check or "challenges.cloudflare.com" in html_check:
+                                    print("  ⚠️  Cloudflare detected, using networkidle...", flush=True)
+                                    page.goto(ch_url, wait_until="networkidle", timeout=60000)
+                                else:
+                                    try:
+                                        page.wait_for_selector(content_selector, state="attached", timeout=10000)
+                                        page.wait_for_function(
+                                            """selector => {
+                                                const el = document.querySelector(selector);
+                                                if (!el) return false;
+                                                const text = el.innerText.trim();
+                                                return text.length > 100 && !text.includes('Đang tải') && !text.includes('bật JavaScript');
+                                            }""",
+                                            arg=content_selector,
+                                            timeout=15000,
+                                        )
+                                    except Exception:
+                                        page.wait_for_timeout(2000)
+                                if delay > 0:
+                                    page.wait_for_timeout(delay * 1000)
+
+                                html = page.content()
+                                title, content = extract_content(html, content_selector, ch_url)
+                                result = (ch_name, content, ch_url, title)
+                                results[index] = result
+                                if chapter_callback:
+                                    chapter_callback(index, result)
+                                outcome = "success"
+                            except Exception as exc:
+                                skipped_chapters.append({
+                                    "name": ch_name, "url": ch_url, "reason": str(exc),
+                                    "character_count": 0, "required_minimum": 0,
+                                    "attempts": 1, "index": index,
+                                })
+                                outcome = "skipped"
+                            if progress_callback:
+                                progress_callback(index + 1, len(all_chapters), ch_name, outcome)
+                finally:
+                    for page in pool:
+                        page.close()
                 context.close()
             
             for result in results:

@@ -1,4 +1,4 @@
-# WebToEpub
+# WebNovelCrawler
 
 A tool to convert web novel content into EPUB format, with browser extension support for element detection and selection.
 
@@ -25,7 +25,7 @@ This tool is created for **educational and learning purposes only**.
 ## Project Structure
 
 ```
-WebToEpub/
+WebNovelCrawler/
 ├── web_to_epub.py          # Core scraping and EPUB generation logic
 ├── server.py               # Flask API server
 ├── sites_config.json       # Saved site configurations
@@ -56,7 +56,7 @@ WebToEpub/
 **Option A: Using Git (Recommended)**
 ```bash
 git clone <repository-url>
-cd WebToEpub
+cd WebNovelCrawler
 ```
 
 **Option B: Download ZIP**

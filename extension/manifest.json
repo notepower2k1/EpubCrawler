@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "WebToEpub Helper",
+  "name": "WebNovelCrawler Helper",
   "version": "1.0.0",
   "description": "Detect and extract web novel content for EPUB conversion",
   "permissions": ["activeTab", "scripting", "storage", "cookies"],

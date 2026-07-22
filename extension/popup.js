@@ -96,6 +96,7 @@ async function saveState() {
       crawlPages: $("crawlPages").value,
       crawlFormat: $("crawlFormat").value,
       crawlCdpUrl: $("crawlCdpUrl").value,
+      crawlCdpTabs: $("crawlCdpTabs").value,
       crawlJs: $("crawlJs").checked,
       cfgSite: $("cfgSite").value,
       cfgName: $("cfgName").value,
@@ -132,6 +133,7 @@ async function restoreState() {
       if (state.crawlPages) $("crawlPages").value = state.crawlPages;
       if (state.crawlFormat) $("crawlFormat").value = state.crawlFormat;
       if (state.crawlCdpUrl) $("crawlCdpUrl").value = state.crawlCdpUrl;
+      if (state.crawlCdpTabs) $("crawlCdpTabs").value = state.crawlCdpTabs;
       if (state.crawlJs !== undefined) $("crawlJs").checked = state.crawlJs;
       
       // Restore config form
@@ -194,7 +196,7 @@ document.querySelectorAll(".tab").forEach(tab => {
 });
 
 // Auto-save state when inputs change
-const inputFields = ['crawlUrl', 'crawlSite', 'crawlPages', 'crawlFormat', 'crawlCdpUrl',
+const inputFields = ['crawlUrl', 'crawlSite', 'crawlPages', 'crawlFormat', 'crawlCdpUrl', 'crawlCdpTabs',
                      'cfgSite', 'cfgName', 'cfgChapterList', 'cfgContent', 'cfgPagination'];
 inputFields.forEach(id => {
   const el = $(id);
@@ -272,6 +274,7 @@ $("btnLoadConfig").addEventListener("click", async () => {
     $("cfgContent").value = data.content_selector || "";
     $("cfgPagination").value = data.pagination_pattern || "";
     $("cfgJs").checked = data.requires_js || false;
+    $("crawlJs").checked = data.requires_js || $("crawlJs").checked;
     showStatus(status, `Loaded config for ${site}`, "success");
     await saveState(); // Save state after loading config
   } catch (e) {
@@ -318,7 +321,8 @@ $("btnTestCrawl").addEventListener("click", async () => {
         url,
         site,
         output_format: $("crawlFormat").value,
-        requires_js: $("crawlJs").checked,
+        // A site marked as JS-required must not be downgraded to HTTP fetching.
+        requires_js: $("crawlJs").checked || undefined,
         delay: 2,
         cookies: cookieHeader,
         cdp_url: $("crawlCdpUrl").value.trim() || undefined,
@@ -353,6 +357,7 @@ $("btnCrawl").addEventListener("click", async () => {
     return;
   }
   const maxPages = parseInt($("crawlPages").value) || 0;
+  const cdpTabs = Math.max(1, Math.min(5, Number.parseInt($("crawlCdpTabs").value, 10) || 3));
   
   // Check job đang chạy
   try {
@@ -381,10 +386,12 @@ $("btnCrawl").addEventListener("click", async () => {
         site,
         max_pages: maxPages,
         output_format: $("crawlFormat").value,
-        requires_js: $("crawlJs").checked,
+        // A site marked as JS-required must not be downgraded to HTTP fetching.
+        requires_js: $("crawlJs").checked || undefined,
         delay: 2,
         cookies: cookieHeader,
         cdp_url: $("crawlCdpUrl").value.trim() || undefined,
+        cdp_tabs: cdpTabs,
       }),
     });
     const data = await resp.json();
@@ -553,6 +560,7 @@ async function autoLoadConfig(site) {
       $("cfgContent").value = data.content_selector || "";
       $("cfgPagination").value = data.pagination_pattern || "";
       $("cfgJs").checked = data.requires_js || false;
+      $("crawlJs").checked = data.requires_js || $("crawlJs").checked;
       showStatus($("configStatus"), `Auto-loaded config for ${site}`, "success");
       await saveState(); // Save state after auto-loading config
     }

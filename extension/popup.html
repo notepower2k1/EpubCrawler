@@ -150,7 +150,7 @@
   </style>
 </head>
 <body>
-  <div class="header">WebToEpub Helper</div>
+  <div class="header">WebNovelCrawler Helper</div>
   <div class="server-status">
     <div class="dot" id="serverDot"></div>
     <span id="serverStatus">Checking server...</span>
@@ -159,6 +159,7 @@
   <div class="tabs">
     <div class="tab active" data-tab="config">Config</div>
     <div class="tab" data-tab="crawl">Crawl</div>
+    <div class="tab" data-tab="settings">Settings</div>
   </div>
 
   <div class="tab-content active" id="tab-config">
@@ -189,6 +190,19 @@
     </div>
   </div>
 
+  <div class="tab-content" id="tab-settings">
+    <div class="section">
+      <div class="section-title">CDP Browser Settings</div>
+      <label>CDP URL</label>
+      <input type="text" id="crawlCdpUrl" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
+      <label>Shared CDP tabs (1–5)</label>
+      <input type="number" id="crawlCdpTabs" value="3" min="1" max="5" step="1">
+      <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#92400e;">
+        💡 Start with 3 shared tabs. Increase only if the site stays reliable; more tabs can trigger throttling or failed chapters.
+      </div>
+    </div>
+  </div>
+
   <div class="tab-content" id="tab-crawl">
     <div class="section">
       <div class="section-title">Start Crawling</div>
@@ -211,13 +225,8 @@
         <input type="checkbox" id="crawlJs">
         <label for="crawlJs">Use browser (JS rendering)</label>
       </div>
-      <label>CDP URL (optional, for Cloudflare sites)</label>
-      <input type="text" id="crawlCdpUrl" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
-      <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#92400e;">
-        💡 For Cloudflare sites: Start Chrome with <code>--remote-debugging-port=9222</code>, visit the page first, then enter <code>http://127.0.0.1:9222</code> here
-      </div>
       <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#1e40af;">
-        <strong>Crawl All Chapters</strong> works only from a novel's main/index page. <strong>Crawl Current Chapter</strong> works only from an individual chapter page.
+        <strong>Crawl All Chapters</strong> works only from a novel's main/index page. <strong>Crawl Current Chapter</strong> works only from an individual chapter page. CDP settings are under <strong>Settings</strong>.
       </div>
       <div class="btn-row">
         <button class="btn btn-outline" id="btnTestCrawl">Crawl Current Chapter</button>
