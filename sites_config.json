@@ -14,5 +14,13 @@
     "chapter_name_filter": "chương|chapter|\\d+",
     "pagination_pattern": "trang-{n}",
     "requires_js": true
+  },
+  "123truyen.vn": {
+    "name": "123truyen",
+    "chapter_list_selector": "#list-chapter ul.list-chapter a",
+    "content_selector": "#js-truyenkk-read-content",
+    "chapter_name_filter": "chương|chapter|\\d+",
+    "pagination_pattern": "page={n}",
+    "requires_js": true
   }
 }

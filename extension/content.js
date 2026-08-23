@@ -5,6 +5,8 @@
   let previewSelector = null;
   let previewElements = [];
   let widgetVisible = false;
+  let listPickStage = null;
+  let listContainer = null;
 
   function buildSelector(el) {
     if (!el || el === document.body || el === document.documentElement) return "body";
@@ -75,6 +77,96 @@
     );
   }
 
+  function refineChapterContainerSelector(candidate, sample, samplePattern) {
+    const container = document.querySelector(candidate.selector);
+    if (!container) return candidate.selector;
+
+    // Many sites render the chapter list in two columns, with one <ul> per
+    // column. Prefer the shared list selector so picking a link in either
+    // column does not save only that column's chapters.
+    const listGroups = Array.from(container.querySelectorAll("ul, ol")).filter(list => {
+      return Array.from(list.querySelectorAll("a[href]"))
+        .some(anchor => isSameChapterLink(anchor, sample, samplePattern));
+    });
+    if (listGroups.length < 2) return candidate.selector;
+
+    const groupedMatches = listGroups.reduce((total, list) => {
+      return total + Array.from(list.querySelectorAll("a[href]"))
+        .filter(anchor => isSameChapterLink(anchor, sample, samplePattern)).length;
+    }, 0);
+    if (groupedMatches !== candidate.matches) return candidate.selector;
+
+    const first = listGroups[0];
+    const tag = first.tagName.toLowerCase();
+    const classes = typeof first.className === "string"
+      ? first.className.trim().split(/\s+/).filter(Boolean)
+      : [];
+    const classSelector = classes.length ? `${tag}.${classes.join(".")}` : tag;
+    if (container.querySelectorAll(classSelector).length === listGroups.length) {
+      return `${candidate.selector} ${classSelector}`;
+    }
+    return `${candidate.selector} ${tag}`;
+  }
+
+  function findSampleChapterLink(container) {
+    const anchors = Array.from(container.querySelectorAll("a[href]"));
+    const chapterText = /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i;
+    const chapterPath = /(?:\/chuong[-_/]|[?&]chuong=)/i;
+    return (
+      anchors.find(anchor => chapterText.test((anchor.textContent || "").trim())) ||
+      anchors.find(anchor => chapterPath.test(anchor.href || "")) ||
+      null
+    );
+  }
+
+  function findListContainer(el) {
+    const candidates = [];
+    let current = el;
+    let depth = 0;
+
+    while (current && current !== document.body && current !== document.documentElement) {
+      const chapterLinks = Array.from(current.querySelectorAll("a[href]")).filter(anchor => {
+        const text = (anchor.textContent || "").trim();
+        return /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i.test(text) ||
+          /(?:\/chuong[-_/]|[?&]chuong=)/i.test(anchor.href || "");
+      });
+      if (chapterLinks.length > 1) {
+        candidates.push({
+          element: current,
+          links: chapterLinks.length,
+          named: looksLikeChapterContainer(current),
+          depth,
+        });
+      }
+      current = current.parentElement;
+      depth += 1;
+    }
+
+    candidates.sort((a, b) => {
+      if (a.named !== b.named) return b.named - a.named;
+      if (a.links !== b.links) return b.links - a.links;
+      return a.depth - b.depth;
+    });
+    return candidates[0] ? candidates[0].element : el;
+  }
+
+  function selectorFromPickedContainer(container, sample) {
+    const containerSelector = buildSelector(container);
+    const samplePattern = linkPattern(sample);
+    const matches = Array.from(container.querySelectorAll("a[href]"))
+      .filter(anchor => isSameChapterLink(anchor, sample, samplePattern));
+    const candidate = {
+      selector: containerSelector,
+      matches: matches.length,
+      total: matches.length,
+      precision: 1,
+      named: true,
+      depth: 0,
+    };
+    const refinedSelector = refineChapterContainerSelector(candidate, sample, samplePattern);
+    return `${refinedSelector} a`;
+  }
+
   function findChapterListSelector(el) {
     const sample = el.closest ? el.closest("a[href]") : null;
     if (!sample) return buildSelector(el);
@@ -119,7 +211,12 @@
       return a.depth - b.depth;
     });
 
-    return `${candidates[0].selector} a`;
+    const refinedSelector = refineChapterContainerSelector(
+      candidates[0],
+      sample,
+      samplePattern,
+    );
+    return `${refinedSelector} a`;
   }
 
   function getSelector(el, mode) {
@@ -128,6 +225,11 @@
     if (mode === "list") {
       const link = el.closest && el.closest("a[href]");
       if (link) return findChapterListSelector(link);
+
+      // Let users click the list container itself. Find one chapter link
+      // inside it and infer the complete link group automatically.
+      const sample = findSampleChapterLink(el);
+      if (sample) return findChapterListSelector(sample);
     }
 
     return buildSelector(el);
@@ -158,6 +260,29 @@
     e.stopPropagation();
     const el = e.target;
     const mode = pickingMode;
+
+    if (mode === "list" && listPickStage === "container") {
+      listContainer = findListContainer(el);
+      listPickStage = "sample";
+      listContainer._wteListPickOutline = listContainer.style.outline;
+      listContainer.style.outline = "3px solid #16a34a";
+      const instruction = document.querySelector("#wte-picker-banner span");
+      if (instruction) {
+        instruction.innerHTML = "Step 2/2: Click one chapter inside the selected list. The extension will select all chapters.<br><small>Press <b>Esc</b> to cancel.</small>";
+      }
+      return;
+    }
+
+    if (mode === "list" && listPickStage === "sample") {
+      const sample = el.closest && el.closest("a[href]");
+      if (!sample || !listContainer || !listContainer.contains(sample)) return;
+      const selector = selectorFromPickedContainer(listContainer, sample);
+      listPickStage = null;
+      exitPicker();
+      showPreview(selector, mode);
+      return;
+    }
+
     const selector = getSelector(el, mode);
     exitPicker();
     showPreview(selector, mode);
@@ -184,6 +309,12 @@
       highlightEl.style.backgroundColor = highlightEl._prevBg || "";
       highlightEl = null;
     }
+    if (listContainer) {
+      listContainer.style.outline = listContainer._wteListPickOutline || "";
+      delete listContainer._wteListPickOutline;
+      listContainer = null;
+    }
+    listPickStage = null;
     const banner = document.getElementById("wte-picker-banner");
     if (banner) banner.remove();
     document.body.style.cursor = "";
@@ -276,6 +407,8 @@
 
   function startPicker(type) {
     pickingMode = type;
+    listPickStage = type === "list" ? "container" : null;
+    listContainer = null;
     document.addEventListener("mouseover", onMouseOver, true);
     document.addEventListener("mouseout", onMouseOut, true);
     document.addEventListener("click", onClick, true);
@@ -283,11 +416,14 @@
     document.body.style.cursor = "crosshair";
     const banner = document.createElement("div");
     banner.id = "wte-picker-banner";
+    const instruction = type === "list"
+      ? "Step 1/2: Click the block containing the full chapter list."
+      : "Click the main chapter content area. The extension will select the full content.";
     banner.innerHTML = `
       <div style="background:#2563eb;color:white;padding:8px 16px;border-radius:8px;
                   font-family:sans-serif;font-size:14px;display:flex;align-items:center;gap:12px;
                   box-shadow:0 4px 12px rgba(0,0,0,0.3);">
-        <span>Click an element to select it. Press <b>Esc</b> to cancel.</span>
+        <span>${instruction}<br><small>Press <b>Esc</b> to cancel.</small></span>
         <button id="wte-picker-cancel"
                 style="background:white;color:#2563eb;border:none;padding:4px 12px;
                        border-radius:4px;cursor:pointer;font-weight:600;">Cancel</button>
