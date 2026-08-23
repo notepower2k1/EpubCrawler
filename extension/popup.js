@@ -388,6 +388,7 @@ $("btnCrawl").addEventListener("click", async () => {
         site,
         chapter_list_selector: $("cfgChapterList").value.trim(),
         content_selector: $("cfgContent").value.trim(),
+        pagination_pattern: $("cfgPagination").value.trim(),
         max_pages: maxPages,
         output_format: $("crawlFormat").value,
         // A site marked as JS-required must not be downgraded to HTTP fetching.

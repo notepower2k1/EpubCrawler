@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.parse import urljoin, urlparse, parse_qs, urldefrag
+from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urldefrag, urlunparse
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
@@ -312,159 +312,204 @@ def create_epub_single(title: str, html_content: str, base_url: str, output: str
     print(f"Saved: {output}")
 
 
-def get_all_pagination_pages(base_url: str, use_js: bool = False, max_pages: int = 0, browser_context=None, chapter_list_selector: str = 'a[href*="chuong="]', cookies: str = "") -> list[tuple[str, str]]:
+def is_cloudflare_challenge(html: str, required_selector: str = "") -> bool:
+    """Detect an actual challenge page, not merely Cloudflare scripts in normal HTML."""
+    if not html:
+        return False
+
+    soup = BeautifulSoup(html, "lxml")
+    if required_selector:
+        try:
+            selected = soup.select(required_selector)
+        except Exception:
+            selected = []
+        if selected and any(element.get_text(" ", strip=True) for element in selected):
+            return False
+
+    title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
+    body = soup.body.get_text(" ", strip=True) if soup.body else ""
+    normalized_body = normalize_content_text(body).casefold()
+    if "just a moment" in title or "performing security verification" in title:
+        return True
+    if "performing security verification" in normalized_body:
+        return True
+    return "challenges.cloudflare.com" in html and len(normalized_body) < 1000
+
+
+def get_all_pagination_pages(
+    base_url: str,
+    use_js: bool = False,
+    max_pages: int = 0,
+    browser_context=None,
+    chapter_list_selector: str = 'a[href*="chuong="]',
+    cookies: str = "",
+    pagination_pattern: str = "",
+) -> list[tuple[str, str]]:
+    """Load all chapter-list pages for query and path-based pagination schemes."""
     parsed = urlparse(base_url)
     params = parse_qs(parsed.query)
-    page_param = None
-    for key in params:
-        if "page" in key.lower():
-            page_param = key
-            break
-    
-    req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+    page_param = next((key for key in params if "page" in key.lower()), None)
+    pattern = (pagination_pattern or "").strip()
+
+    # A configured query pattern can be used even when the starting URL has no
+    # ?page=... parameter. Path patterns such as trang-{n} are handled below.
+    query_pattern_key = None
+    if not page_param and "{n}" in pattern:
+        pattern_query = pattern.lstrip("?")
+        if "=" in pattern_query and "/" not in pattern_query.split("=", 1)[0]:
+            query_pattern_key = pattern_query.split("=", 1)[0].strip()
+            page_param = query_pattern_key
+
+    req_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
     if cookies:
         req_headers["Cookie"] = cookies
-    
+
     stealth = Stealth() if use_js else None
-    
-    if not page_param:
-        print(f"  No pagination detected, fetching single page: {base_url}", flush=True)
-        if use_js:
-            if browser_context:
-                print(f"  Loading page with browser...", flush=True)
-                page = browser_context.new_page()
+
+    def page_url(page_num: int) -> str:
+        if page_param:
+            page_params = dict(params)
+            page_params[page_param] = [str(page_num)]
+            return urlunparse(
+                (
+                    parsed.scheme,
+                    parsed.netloc,
+                    parsed.path,
+                    parsed.params,
+                    urlencode(page_params, doseq=True),
+                    "",
+                )
+            )
+
+        if not pattern or "{n}" not in pattern:
+            return base_url
+
+        formatted = pattern.format(n=page_num)
+        if pattern.startswith("?") or ("=" in pattern and "/" not in pattern.split("=", 1)[0]):
+            query_params = dict(params)
+            key = pattern.lstrip("?").split("=", 1)[0].strip()
+            query_params[key] = [str(page_num)]
+            return urlunparse(
+                (
+                    parsed.scheme,
+                    parsed.netloc,
+                    parsed.path,
+                    parsed.params,
+                    urlencode(query_params, doseq=True),
+                    "",
+                )
+            )
+
+        # Strip an existing /trang-N/ (or equivalent) from the starting URL
+        # so Crawl All can be started while the browser is on any list page.
+        clean_pattern = pattern.strip("/")
+        pattern_regex = re.escape(clean_pattern).replace(r"\{n\}", r"\d+")
+        path_without_slashes = parsed.path.strip("/")
+        match = re.match(rf"^(.*?)/?{pattern_regex}$", path_without_slashes)
+        if match:
+            parent = match.group(1).strip("/")
+            root_path = f"/{parent}/" if parent else "/"
+        else:
+            root_path = parsed.path or "/"
+            if not root_path.endswith("/"):
+                root_path += "/"
+
+        page_path = formatted.strip("/")
+        if page_num == 1:
+            target_path = root_path
+        else:
+            target_path = f"{root_path}{page_path}/"
+        return urlunparse(
+            (parsed.scheme, parsed.netloc, target_path, parsed.params, parsed.query, "")
+        )
+
+    def load_html(url: str) -> str:
+        if not use_js:
+            response = requests.get(url, headers=req_headers, timeout=30)
+            if response.status_code != 200:
+                return ""
+            html = response.text
+        elif browser_context:
+            page = browser_context.new_page()
+            try:
                 stealth.apply_stealth_sync(page)
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 try:
-                    page.goto(base_url, wait_until="domcontentloaded", timeout=30000)
-                    print(f"  Page loaded, waiting for network idle...", flush=True)
+                    page.wait_for_load_state("networkidle", timeout=10000)
+                except Exception:
+                    pass
+                html = page.content()
+            finally:
+                page.close()
+        else:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                context = browser.new_context()
+                page = context.new_page()
+                try:
+                    stealth.apply_stealth_sync(page)
+                    page.goto(url, wait_until="domcontentloaded", timeout=60000)
                     try:
                         page.wait_for_load_state("networkidle", timeout=10000)
-                    except:
-                        print(f"  Network idle timeout, continuing...", flush=True)
+                    except Exception:
+                        pass
                     html = page.content()
-                    
-                    # Check for Cloudflare
-                    if "Just a moment" in html or "challenges.cloudflare.com" in html:
-                        print(f"  ERROR: Cloudflare challenge detected!", flush=True)
-                        print(f"  Please visit {base_url} in your browser first.", flush=True)
-                        raise Exception("Cloudflare blocking")
-                    
-                    print(f"  Got HTML: {len(html)} chars", flush=True)
-                except Exception as e:
-                    print(f"  Error loading page: {e}", flush=True)
-                    html = "<html><body>Error loading page</body></html>"
                 finally:
-                    page.close()
-            else:
-                from playwright.sync_api import sync_playwright
-                with sync_playwright() as p:
-                    browser = p.chromium.launch(headless=True)
-                    context = browser.new_context()
-                    page = context.new_page()
-                    stealth.apply_stealth_sync(page)
-                    try:
-                        page.goto(base_url, wait_until="domcontentloaded", timeout=30000)
-                        try:
-                            page.wait_for_load_state("networkidle", timeout=10000)
-                        except:
-                            pass
-                        html = page.content()
-                    except Exception as e:
-                        print(f"  Error loading page: {e}", flush=True)
-                        html = "<html><body>Error loading page</body></html>"
                     browser.close()
-        else:
-            resp = requests.get(base_url, headers=req_headers, timeout=30)
-            html = resp.text
+
+        if is_cloudflare_challenge(html, chapter_list_selector):
+            raise RuntimeError(
+                f"Cloudflare blocking at {url}; open the page in the connected browser first"
+            )
+        return html
+
+    has_pagination = bool(page_param or (pattern and "{n}" in pattern))
+    if not has_pagination:
+        print(f"  No pagination pattern, fetching single page: {base_url}", flush=True)
+        html = load_html(base_url)
         print(f"  Returning 1 page", flush=True)
         return [(base_url, html)]
 
     pages = []
     page_num = 1
     empty_pages = 0
-    if use_js:
-        if browser_context:
-            while True:
-                if max_pages > 0 and len(pages) >= max_pages:
-                    print(f"  Reached max pages limit ({max_pages})")
-                    break
-                params[page_param] = [str(page_num)]
-                new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
-                new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
-                print(f"  Checking page {page_num}...")
-                pg = browser_context.new_page()
-                stealth.apply_stealth_sync(pg)
-                pg.goto(new_url, wait_until="networkidle", timeout=60000)
-                html = pg.content()
-                pg.close()
-                soup = BeautifulSoup(html, "lxml")
-                chapter_links = soup.select(chapter_list_selector)
-                chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
-                if chapter_count == 0:
-                    empty_pages += 1
-                    if empty_pages >= 2:
-                        break
-                else:
-                    empty_pages = 0
-                    pages.append((new_url, html))
-                    print(f"    Found {chapter_count} chapters")
-                page_num += 1
+    seen_page_signatures = set()
+    while True:
+        if max_pages > 0 and len(pages) >= max_pages:
+            print(f"  Reached max pages limit ({max_pages})", flush=True)
+            break
+
+        new_url = page_url(page_num)
+        print(f"  Checking page {page_num}: {new_url}", flush=True)
+        html = load_html(new_url)
+        soup = BeautifulSoup(html, "lxml")
+        chapter_links = soup.select(chapter_list_selector)
+        page_signature = tuple(
+            urljoin(new_url, link.get("href", ""))
+            for link in chapter_links
+            if link.get("href")
+        )
+        if page_signature and page_signature in seen_page_signatures:
+            print(f"    Repeated chapter page detected; stopping at page {page_num}", flush=True)
+            break
+        if page_signature:
+            seen_page_signatures.add(page_signature)
+        chapter_count = len(chapter_links)
+        if chapter_count == 0:
+            empty_pages += 1
+            if empty_pages >= 2:
+                break
         else:
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context()
-                while True:
-                    if max_pages > 0 and len(pages) >= max_pages:
-                        print(f"  Reached max pages limit ({max_pages})")
-                        break
-                    params[page_param] = [str(page_num)]
-                    new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
-                    new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
-                    print(f"  Checking page {page_num}...")
-                    pg = context.new_page()
-                    stealth.apply_stealth_sync(pg)
-                    pg.goto(new_url, wait_until="networkidle", timeout=60000)
-                    html = pg.content()
-                    pg.close()
-                    soup = BeautifulSoup(html, "lxml")
-                    chapter_links = soup.select(chapter_list_selector)
-                    chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
-                    if chapter_count == 0:
-                        empty_pages += 1
-                        if empty_pages >= 2:
-                            break
-                    else:
-                        empty_pages = 0
-                        pages.append((new_url, html))
-                        print(f"    Found {chapter_count} chapters")
-                    page_num += 1
-                browser.close()
-    else:
-        while True:
-            if max_pages > 0 and len(pages) >= max_pages:
-                print(f"  Reached max pages limit ({max_pages})")
-                break
-            params[page_param] = [str(page_num)]
-            new_query = "&".join(f"{k}={v[0]}" for k, v in params.items())
-            new_url = f"{parsed.scheme}://{parsed.netloc}{parsed.path}?{new_query}"
-            print(f"  Checking page {page_num}...")
-            resp = requests.get(new_url, headers=req_headers, timeout=30)
-            if resp.status_code != 200:
-                break
-            html = resp.text
-            soup = BeautifulSoup(html, "lxml")
-            chapter_links = soup.select(chapter_list_selector)
-            chapter_count = len([a for a in chapter_links if re.search(r"chương|chapter|\d+", a.get_text(strip=True), re.IGNORECASE)])
-            if chapter_count == 0:
-                empty_pages += 1
-                if empty_pages >= 2:
-                    break
-            else:
-                empty_pages = 0
-                pages.append((new_url, html))
-                print(f"    Found {chapter_count} chapters")
-            page_num += 1
+            empty_pages = 0
+            pages.append((new_url, html))
+            print(f"    Found {chapter_count} chapters", flush=True)
+        page_num += 1
+
     return pages
 
 
@@ -612,7 +657,7 @@ def fetch_js_chapter_with_retry(page, ch_url: str, ch_name: str, content_selecto
         try:
             page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
             html_check = page.content()
-            if "Just a moment" in html_check or "challenges.cloudflare.com" in html_check:
+            if is_cloudflare_challenge(html_check, content_selector):
                 print("  ⚠️  Cloudflare detected, waiting for network idle...", flush=True)
                 page.goto(ch_url, wait_until="networkidle", timeout=60000)
 
@@ -829,7 +874,7 @@ async def fetch_async_js_chapter(page, ch_url: str, ch_name: str, content_select
     try:
         await page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
         html_check = await page.content()
-        if "Just a moment" in html_check or "challenges.cloudflare.com" in html_check:
+        if is_cloudflare_challenge(html_check, content_selector):
             print("  ⚠️  Cloudflare detected, using networkidle...", flush=True)
             await page.goto(ch_url, wait_until="networkidle", timeout=60000)
         if delay > 0:
@@ -945,7 +990,7 @@ def run_async_in_dedicated_thread(coroutine_factory):
     return outcome["result"]
 
 
-def crawl_mode(index_url: str, content_selector: str, output: str, delay: float, use_js: bool, max_pages: int = 0, max_workers: int = 5, chapter_list_selector: str = 'a[href*="chuong="]', headless: bool = True, cdp_url: str = None, cookies: str = "", progress_callback=None, chapter_callback=None, output_format: str = "epub", cdp_tabs: int = 3):
+def crawl_mode(index_url: str, content_selector: str, output: str, delay: float, use_js: bool, max_pages: int = 0, max_workers: int = 5, chapter_list_selector: str = 'a[href*="chuong="]', headless: bool = True, cdp_url: str = None, cookies: str = "", progress_callback=None, chapter_callback=None, output_format: str = "epub", cdp_tabs: int = 3, pagination_pattern: str = ""):
     print(f"Crawling from: {index_url}", flush=True)
     print("Finding all pages...", flush=True)
     
@@ -975,13 +1020,21 @@ def crawl_mode(index_url: str, content_selector: str, output: str, delay: float,
                     context.add_cookies(parsed_cookies)
                     print(f"Injected {len(parsed_cookies)} cookies", flush=True)
             
-            pages = get_all_pagination_pages(index_url, use_js=True, max_pages=max_pages, browser_context=context, chapter_list_selector=chapter_list_selector)
+            pages = get_all_pagination_pages(
+                index_url,
+                use_js=True,
+                max_pages=max_pages,
+                browser_context=context,
+                chapter_list_selector=chapter_list_selector,
+                cookies=cookies,
+                pagination_pattern=pagination_pattern,
+            )
             print(f"Found {len(pages)} pages", flush=True)
             
             all_chapters = []
             for page_url, html in pages:
                 # Check for Cloudflare block
-                if "Just a moment" in html or "challenges.cloudflare.com" in html or "Performing security verification" in html:
+                if is_cloudflare_challenge(html, chapter_list_selector):
                     print(f"ERROR: Cloudflare is blocking the request!", flush=True)
                     print(f"Please visit {page_url} in your browser first to pass Cloudflare verification.", flush=True)
                     print(f"Then try again.", flush=True)
@@ -1026,7 +1079,7 @@ def crawl_mode(index_url: str, content_selector: str, output: str, delay: float,
                             try:
                                 page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
                                 html_check = page.content()
-                                if "Just a moment" in html_check or "challenges.cloudflare.com" in html_check:
+                                if is_cloudflare_challenge(html_check, content_selector):
                                     print("  ⚠️  Cloudflare detected, using networkidle...", flush=True)
                                     page.goto(ch_url, wait_until="networkidle", timeout=60000)
                                 else:
@@ -1075,7 +1128,14 @@ def crawl_mode(index_url: str, content_selector: str, output: str, delay: float,
                 if len(chapters_data) == 1:
                     book_title = title
     else:
-        pages = get_all_pagination_pages(index_url, use_js=False, max_pages=max_pages, chapter_list_selector=chapter_list_selector, cookies=cookies)
+        pages = get_all_pagination_pages(
+            index_url,
+            use_js=False,
+            max_pages=max_pages,
+            chapter_list_selector=chapter_list_selector,
+            cookies=cookies,
+            pagination_pattern=pagination_pattern,
+        )
         print(f"Found {len(pages)} pages", flush=True)
         
         all_chapters = []

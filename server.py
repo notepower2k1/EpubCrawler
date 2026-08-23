@@ -172,6 +172,11 @@ def start_crawl():
             or cfg.get("chapter_list_selector")
             or 'a[href*="chuong="]'
         ).strip()
+        pagination_pattern = str(
+            data.get("pagination_pattern")
+            or cfg.get("pagination_pattern")
+            or ""
+        ).strip()
         requires_js = data.get("requires_js", cfg.get("requires_js", False))
         delay = data.get("delay", 2)
         max_pages = data.get("max_pages", 0)
@@ -207,6 +212,8 @@ def start_crawl():
     job_chapters[job_id] = {}
     job_parameters[job_id] = {
         "content_selector": content_selector,
+        "chapter_list_selector": chapter_list_selector,
+        "pagination_pattern": pagination_pattern,
         "requires_js": requires_js,
         "delay": delay,
         "cookies": cookies,
@@ -240,6 +247,7 @@ def start_crawl():
                 max_pages=max_pages, chapter_list_selector=chapter_list_selector,
                 cookies=cookies, cdp_url=cdp_url, progress_callback=progress_callback,
                 chapter_callback=chapter_callback, output_format=output_format, cdp_tabs=cdp_tabs,
+                pagination_pattern=pagination_pattern,
             )
             jobs[job_id]["skipped_chapters"] = skipped_chapters
             jobs[job_id]["retry_queue"] = skipped_chapters
