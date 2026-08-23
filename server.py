@@ -164,8 +164,14 @@ def start_crawl():
     configs = load_configs()
     if site and site in configs:
         cfg = configs[site]
-        content_selector = cfg.get("content_selector", "body")
-        chapter_list_selector = cfg.get("chapter_list_selector", 'a[href*="chuong="]')
+        content_selector = str(
+            data.get("content_selector") or cfg.get("content_selector") or "body"
+        ).strip()
+        chapter_list_selector = str(
+            data.get("chapter_list_selector")
+            or cfg.get("chapter_list_selector")
+            or 'a[href*="chuong="]'
+        ).strip()
         requires_js = data.get("requires_js", cfg.get("requires_js", False))
         delay = data.get("delay", 2)
         max_pages = data.get("max_pages", 0)
@@ -342,7 +348,9 @@ def start_current_chapter():
         return jsonify({"error": f"Site config '{site}' not found. Please create config first."}), 400
 
     cfg = configs[site]
-    content_selector = cfg.get("content_selector", "body")
+    content_selector = str(
+        data.get("content_selector") or cfg.get("content_selector") or "body"
+    ).strip()
     requires_js = data.get("requires_js", cfg.get("requires_js", False))
     delay = data.get("delay", 2)
     cookies = data.get("cookies", "")

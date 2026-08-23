@@ -3,6 +3,7 @@
     "name": "Mộng Truyện",
     "chapter_list_selector": "a[href*='chuong=']",
     "content_selector": "#noi_dung_truyen",
+    "chapter_name_filter": "chương|chapter|\\d+",
     "pagination_pattern": "page={n}",
     "requires_js": true
   },

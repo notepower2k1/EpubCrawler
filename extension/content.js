@@ -4,7 +4,7 @@
   let previewMode = null;
   let previewSelector = null;
   let previewElements = [];
-  let widgetVisible = true;
+  let widgetVisible = false;
 
   function buildSelector(el) {
     if (!el || el === document.body || el === document.documentElement) return "body";
@@ -39,31 +39,97 @@
     return path.join(" > ");
   }
 
-  function getSelector(el) {
-    if (!el || el === document.body || el === document.documentElement) return "body";
-    
-    const isLink = el.tagName.toLowerCase() === 'a';
-    
-    if (isLink) {
-      let bestParent = el.parentElement;
-      let bestCount = 1;
-      let current = el.parentElement;
-      
-      while (current && current !== document.body) {
-        const links = current.querySelectorAll('a');
-        if (links.length > bestCount) {
-          bestCount = links.length;
-          bestParent = current;
-        }
-        current = current.parentElement;
-      }
-      
-      if (bestCount > 1 && bestParent !== el.parentElement) {
-        const parentSel = buildSelector(bestParent);
-        if (parentSel) return `${parentSel} a`;
-      }
+  function linkPattern(anchor) {
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      return {
+        origin: url.origin,
+        path: url.pathname.replace(/\/+/g, "/").replace(/\d+/g, "{number}"),
+        queryKeys: Array.from(url.searchParams.keys()).sort().join("&"),
+      };
+    } catch (error) {
+      return null;
     }
-    
+  }
+
+  function looksLikeChapterContainer(el) {
+    const marker = `${el.id || ""} ${typeof el.className === "string" ? el.className : ""}`.toLowerCase();
+    return /chapter|chapters|chuong|chương|danh[-_ ]?sach|list|toc|episode/.test(marker);
+  }
+
+  function isSameChapterLink(anchor, sample, samplePattern) {
+    if (anchor === sample || !anchor.href) return true;
+    const pattern = linkPattern(anchor);
+    if (!pattern || !samplePattern) return false;
+    if (pattern.origin !== samplePattern.origin) return false;
+
+    // This handles both ?chuong=1 and /chuong-1/ URL styles.
+    if (pattern.path === samplePattern.path && pattern.queryKeys === samplePattern.queryKeys) {
+      return true;
+    }
+
+    const text = (anchor.textContent || "").trim();
+    return (
+      pattern.path === samplePattern.path &&
+      /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i.test(text)
+    );
+  }
+
+  function findChapterListSelector(el) {
+    const sample = el.closest ? el.closest("a[href]") : null;
+    if (!sample) return buildSelector(el);
+
+    const samplePattern = linkPattern(sample);
+    const candidates = [];
+    let current = sample.parentElement;
+    let depth = 0;
+
+    while (current && current !== document.body && current !== document.documentElement) {
+      const anchors = Array.from(current.querySelectorAll("a[href]"));
+      const matches = anchors.filter(anchor => isSameChapterLink(anchor, sample, samplePattern));
+
+      if (matches.length > 1) {
+        const selector = buildSelector(current);
+        if (selector && selector !== "body") {
+          candidates.push({
+            selector,
+            matches: matches.length,
+            total: anchors.length,
+            precision: matches.length / Math.max(anchors.length, 1),
+            named: looksLikeChapterContainer(current),
+            depth,
+          });
+        }
+      }
+
+      current = current.parentElement;
+      depth += 1;
+    }
+
+    if (!candidates.length) return buildSelector(sample);
+
+    // Prefer a named, precise container close to the clicked link. This picks
+    // #result-danh-sach-chuong instead of a larger page wrapper containing
+    // chapter links plus navigation links.
+    candidates.sort((a, b) => {
+      if (a.named !== b.named) return b.named - a.named;
+      if (a.precision !== b.precision) return b.precision - a.precision;
+      if (a.matches !== b.matches) return b.matches - a.matches;
+      if (a.total !== b.total) return a.total - b.total;
+      return a.depth - b.depth;
+    });
+
+    return `${candidates[0].selector} a`;
+  }
+
+  function getSelector(el, mode) {
+    if (!el || el === document.body || el === document.documentElement) return "body";
+
+    if (mode === "list") {
+      const link = el.closest && el.closest("a[href]");
+      if (link) return findChapterListSelector(link);
+    }
+
     return buildSelector(el);
   }
 
@@ -91,9 +157,10 @@
     e.preventDefault();
     e.stopPropagation();
     const el = e.target;
-    const selector = getSelector(el);
+    const mode = pickingMode;
+    const selector = getSelector(el, mode);
     exitPicker();
-    showPreview(selector);
+    showPreview(selector, mode);
   }
 
   function onKeydown(e) {
@@ -122,8 +189,8 @@
     document.body.style.cursor = "";
   }
 
-  function showPreview(selector) {
-    previewMode = pickingMode || "content";
+  function showPreview(selector, mode = "content") {
+    previewMode = mode;
     previewSelector = selector;
     pickingMode = null;
     
@@ -142,6 +209,7 @@
     const count = previewElements.length;
     const countColor = count > 1 ? "#22c55e" : "#ef4444";
     const countText = count > 1 ? `${count} elements found` : `${count} element (may be too specific)`;
+    const confirmDisabled = count === 0 ? "disabled" : "";
     banner.innerHTML = `
       <div style="background:#1f2937;color:white;padding:12px 16px;border-radius:8px;
                   font-family:sans-serif;font-size:13px;display:flex;align-items:center;gap:12px;
@@ -154,7 +222,8 @@
         </code>
         <button id="wte-confirm-pick"
                 style="background:#16a34a;color:white;border:none;padding:6px 16px;
-                       border-radius:4px;cursor:pointer;font-weight:600;font-size:12px;white-space:nowrap;">
+                       border-radius:4px;cursor:pointer;font-weight:600;font-size:12px;white-space:nowrap;"
+                ${confirmDisabled}>
           Confirm
         </button>
         <button id="wte-cancel-pick"
@@ -219,13 +288,14 @@
                   font-family:sans-serif;font-size:14px;display:flex;align-items:center;gap:12px;
                   box-shadow:0 4px 12px rgba(0,0,0,0.3);">
         <span>Click an element to select it. Press <b>Esc</b> to cancel.</span>
-        <button onclick="this.closest('#wte-picker-banner').remove()" 
+        <button id="wte-picker-cancel"
                 style="background:white;color:#2563eb;border:none;padding:4px 12px;
                        border-radius:4px;cursor:pointer;font-weight:600;">Cancel</button>
       </div>
     `;
     banner.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;`;
     document.body.appendChild(banner);
+    document.getElementById("wte-picker-cancel").addEventListener("click", exitPicker);
   }
 
   function createWidget() {

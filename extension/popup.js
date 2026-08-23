@@ -223,6 +223,7 @@ chrome.runtime.onMessage.addListener((msg) => {
       $("cfgChapterList").value = msg.selector;
       showStatus($("configStatus"), `Chapter list: ${msg.selector}`, "success");
     }
+    saveState();
   }
 });
 
@@ -320,6 +321,7 @@ $("btnTestCrawl").addEventListener("click", async () => {
       body: JSON.stringify({
         url,
         site,
+        content_selector: $("cfgContent").value.trim(),
         output_format: $("crawlFormat").value,
         // A site marked as JS-required must not be downgraded to HTTP fetching.
         requires_js: $("crawlJs").checked || undefined,
@@ -384,6 +386,8 @@ $("btnCrawl").addEventListener("click", async () => {
       body: JSON.stringify({
         url,
         site,
+        chapter_list_selector: $("cfgChapterList").value.trim(),
+        content_selector: $("cfgContent").value.trim(),
         max_pages: maxPages,
         output_format: $("crawlFormat").value,
         // A site marked as JS-required must not be downgraded to HTTP fetching.

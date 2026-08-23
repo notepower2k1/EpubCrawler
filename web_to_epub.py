@@ -62,6 +62,83 @@ def selected_content_text(html: str, selector: str) -> str:
     return normalize_content_text(" ".join(element.get_text(" ", strip=True) for element in soup.select(selector)))
 
 
+# Some sites, including mongtruyen.com, render the chapter inside a closed
+# Shadow DOM. The page exposes a small bridge for its own reader, but the
+# content is intentionally absent from page.content() and normal locators.
+SHADOW_CONTENT_SCRIPT = """selector => {
+    const host = document.querySelector(selector);
+    if (!host || host.id !== "noi_dung_truyen") return null;
+
+    const bridge = window.mtChapterShadow;
+    if (!bridge || typeof bridge.querySelectorAll !== "function") {
+        return {text: "", html: ""};
+    }
+
+    const nodes = Array.from(bridge.querySelectorAll("*"));
+    const topLevelNodes = nodes.filter(node => {
+        const parent = node.parentElement;
+        return parent && parent.classList && parent.classList.contains("chapter-text");
+    });
+
+    return {
+        text: topLevelNodes.map(node => node.innerText || node.textContent || "").join(" "),
+        html: topLevelNodes.map(node => node.outerHTML).join(""),
+    };
+}"""
+
+
+def page_selected_content_text(page, selector: str) -> str:
+    """Read selected text from normal DOM or a site's exposed Shadow DOM bridge."""
+    shadow_content = page.evaluate(SHADOW_CONTENT_SCRIPT, selector) if hasattr(page, "evaluate") else None
+    if shadow_content is not None:
+        return normalize_content_text(shadow_content.get("text", ""))
+    if not hasattr(page, "locator"):
+        return selected_content_text(page.content(), selector)
+
+    texts = page.locator(selector).all_inner_texts()
+    return normalize_content_text(" ".join(texts))
+
+
+async def async_page_selected_content_text(page, selector: str) -> str:
+    """Async counterpart of page_selected_content_text."""
+    shadow_content = await page.evaluate(SHADOW_CONTENT_SCRIPT, selector) if hasattr(page, "evaluate") else None
+    if shadow_content is not None:
+        return normalize_content_text(shadow_content.get("text", ""))
+
+    texts = await page.locator(selector).all_inner_texts()
+    return normalize_content_text(" ".join(texts))
+
+
+def extract_page_content(page, selector: str, base_url: str) -> tuple[str, str]:
+    """Extract normal DOM content or content rendered in a closed Shadow DOM."""
+    html = page.content()
+    shadow_content = page.evaluate(SHADOW_CONTENT_SCRIPT, selector) if hasattr(page, "evaluate") else None
+    if shadow_content is None:
+        return extract_content(html, selector, base_url)
+
+    page_soup = BeautifulSoup(html, "lxml")
+    title_tag = page_soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else "Untitled"
+    wrapped_shadow_html = f"<div id='__wte_shadow_content'>{shadow_content.get('html', '')}</div>"
+    _, content = extract_content(wrapped_shadow_html, "#__wte_shadow_content", base_url)
+    return title, content
+
+
+async def async_extract_page_content(page, selector: str, base_url: str) -> tuple[str, str]:
+    """Async counterpart of extract_page_content."""
+    html = await page.content()
+    shadow_content = await page.evaluate(SHADOW_CONTENT_SCRIPT, selector) if hasattr(page, "evaluate") else None
+    if shadow_content is None:
+        return extract_content(html, selector, base_url)
+
+    page_soup = BeautifulSoup(html, "lxml")
+    title_tag = page_soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else "Untitled"
+    wrapped_shadow_html = f"<div id='__wte_shadow_content'>{shadow_content.get('html', '')}</div>"
+    _, content = extract_content(wrapped_shadow_html, "#__wte_shadow_content", base_url)
+    return title, content
+
+
 def parse_cookies(cookie_str: str, url: str) -> list[dict]:
     if not cookie_str:
         return []
@@ -489,8 +566,7 @@ def wait_for_valid_page_content(page, content_selector: str, validated_lengths: 
 
     while time.monotonic() < deadline:
         try:
-            texts = page.locator(content_selector).all_inner_texts()
-            text = normalize_content_text(" ".join(texts))
+            text = page_selected_content_text(page, content_selector)
             valid, reason, count, required_minimum = validate_content_text(text, validated_lengths)
             last_reason, last_count = reason, count
             if valid:
@@ -512,8 +588,7 @@ async def wait_for_minimum_content_length_async(page, content_selector: str, val
 
     while time.monotonic() < deadline:
         try:
-            texts = await page.locator(content_selector).all_inner_texts()
-            text = normalize_content_text(" ".join(texts))
+            text = await async_page_selected_content_text(page, content_selector)
             last_count = len(text)
             required_minimum = content_minimum(validated_lengths)
             if last_count >= required_minimum:
@@ -549,12 +624,11 @@ def fetch_js_chapter_with_retry(page, ch_url: str, ch_name: str, content_selecto
             )
             last_reason, last_count = reason, count
             if valid:
-                html = page.content()
-                extracted_text = selected_content_text(html, content_selector)
+                extracted_text = page_selected_content_text(page, content_selector)
                 valid, reason, count, required_minimum = validate_content_text(extracted_text, validated_lengths)
                 last_reason, last_count = reason, count
                 if valid:
-                    title, content = extract_content(html, content_selector, ch_url)
+                    title, content = extract_page_content(page, content_selector, ch_url)
                     validated_lengths.append(count)
                     return (ch_name, content, ch_url, title), None
         except Exception as exc:
@@ -601,8 +675,7 @@ def extract_open_js_chapter(page, ch_url: str, ch_name: str, content_selector: s
             "attempts": 1,
         }
 
-    html = page.content()
-    title, content = extract_content(html, content_selector, ch_url)
+    title, content = extract_page_content(page, content_selector, ch_url)
     return (ch_name, content, ch_url, title), None
 
 
@@ -772,8 +845,7 @@ async def fetch_async_js_chapter(page, ch_url: str, ch_name: str, content_select
                 "attempts": 1,
             }
 
-        html = await page.content()
-        extracted_text = selected_content_text(html, content_selector)
+        extracted_text = await async_page_selected_content_text(page, content_selector)
         count = len(normalize_content_text(extracted_text))
         required_minimum = content_minimum(validated_lengths)
         if count < required_minimum:
@@ -783,7 +855,7 @@ async def fetch_async_js_chapter(page, ch_url: str, ch_name: str, content_select
                 "attempts": 1,
             }
 
-        title, content = extract_content(html, content_selector, ch_url)
+        title, content = await async_extract_page_content(page, content_selector, ch_url)
         validated_lengths.append(count)
         return (ch_name, content, ch_url, title), None
     except Exception as exc:
@@ -975,8 +1047,7 @@ def crawl_mode(index_url: str, content_selector: str, output: str, delay: float,
                                 if delay > 0:
                                     page.wait_for_timeout(delay * 1000)
 
-                                html = page.content()
-                                title, content = extract_content(html, content_selector, ch_url)
+                                title, content = extract_page_content(page, content_selector, ch_url)
                                 result = (ch_name, content, ch_url, title)
                                 results[index] = result
                                 if chapter_callback:

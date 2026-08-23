@@ -1,1 +1,4 @@
 output/*
+.venv
+browser_profile
+cdp_browser_profile
