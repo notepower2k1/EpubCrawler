@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>WebToEpub</title>
+  <style>
+    body { width: 255px; margin: 0; padding: 16px; color: #172554; font: 13px system-ui, sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 17px; }
+    p { margin: 7px 0; overflow-wrap: anywhere; }
+    details { margin: 12px 0; color: #475569; }
+    summary { cursor: pointer; }
+    button { width: 100%; padding: 8px; border: 0; border-radius: 5px; color: white; background: #2563eb; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>WebToEpub</h1>
+  <p id="pageHost">Đang kiểm tra tab hiện tại…</p>
+  <details>
+    <summary>Thông tin thêm</summary>
+    <p id="serverInfo">Đang kiểm tra server…</p>
+    <p id="jobInfo"></p>
+  </details>
+  <button type="button" id="openPanel">Mở bảng thao tác</button>
+  <p id="openStatus" role="status"></p>
+  <script src="summary.js"></script>
+</body>
+</html>

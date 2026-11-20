@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
     body {
-      width: 360px;
+      width: 100%;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       font-size: 13px;
       color: #333;
@@ -33,7 +34,7 @@
       font-size: 12px;
       color: #6b7280;
     }
-    input, select {
+    input, select, textarea {
       width: 100%;
       padding: 6px 8px;
       border: 1px solid #d1d5db;
@@ -41,7 +42,7 @@
       font-size: 12px;
       margin-bottom: 8px;
     }
-    input:focus, select:focus {
+    input:focus, select:focus, textarea:focus {
       outline: none;
       border-color: #2563eb;
       box-shadow: 0 0 0 2px rgba(37,99,235,0.2);
@@ -135,6 +136,7 @@
       overflow-y: auto;
       margin-top: 8px;
       word-break: break-all;
+      white-space: pre-wrap;
     }
     .retry-queue {
       display: none;
@@ -157,6 +159,7 @@
   </div>
 
   <div class="tabs">
+    <div class="tab" data-tab="ai">Phân tích AI</div>
     <div class="tab active" data-tab="config">Config</div>
     <div class="tab" data-tab="crawl">Crawl</div>
     <div class="tab" data-tab="settings">Settings</div>
@@ -174,10 +177,17 @@
       <input type="text" id="cfgName" placeholder="e.g. Mong Truyen">
       <label>Chapter list selector</label>
       <input type="text" id="cfgChapterList" placeholder="e.g. a[href*='chuong=']">
+      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">You can combine separate lists with commas; the picker does this automatically when samples come from different sections.</div>
       <label>Content selector</label>
       <input type="text" id="cfgContent" placeholder="e.g. #noi_dung_truyen">
-      <label>Pagination pattern</label>
-      <input type="text" id="cfgPagination" placeholder="e.g. page={n}">
+      <label>Title selector (optional)</label>
+      <input type="text" id="cfgTitle" placeholder="e.g. h1.entry-title">
+      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Use this when the chapter title is outside the content selector. Pick it on a chapter detail page.</div>
+      <label>Exclude selectors (one per line, optional)</label>
+      <textarea id="cfgExclude" rows="3" placeholder="e.g. .sharedaddy&#10;.post-navigation"></textarea>
+      <label>Pagination pattern (optional)</label>
+      <input type="text" id="cfgPagination" placeholder="Automatic when blank; e.g. page={n}">
+      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Only enter the URL pattern for list pages. Do not enter a chapter URL pattern such as <code>book-c{n}</code>.</div>
       <div class="checkbox-row">
         <input type="checkbox" id="cfgJs">
         <label for="cfgJs">Requires JS rendering</label>
@@ -186,7 +196,44 @@
         <button class="btn btn-success" id="btnSaveConfig">Save Config</button>
         <button class="btn btn-outline" id="btnLoadConfig">Load</button>
       </div>
+      <button class="btn btn-outline" id="btnPreviewConfig" style="margin-top:8px;">Preflight / Preview Samples</button>
+      <div class="result-box" id="configPreview"></div>
       <div class="status" id="configStatus"></div>
+    </div>
+  </div>
+
+  <div class="tab-content" id="tab-ai">
+    <div class="section">
+      <details id="aiDomPanel" open>
+        <summary>Phân tích DOM bằng AI</summary>
+        <label for="aiDomRole">Loại trang đang mở</label>
+        <select id="aiDomRole">
+          <option value="list">Trang danh sách chương</option>
+          <option value="chapter">Trang đọc chương</option>
+        </select>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="btnAiPrepare">Tạo bản tóm tắt từ tab hiện tại</button>
+        </div>
+        <label for="aiDomPrompt">Xem dữ liệu trước khi gửi</label>
+        <textarea id="aiDomPrompt" rows="5" readonly></textarea>
+        <div class="checkbox-row">
+          <input type="checkbox" id="aiDomAutoCrawl">
+          <label for="aiDomAutoCrawl">Quét danh sách sau khi AI kiểm tra (trang danh sách)</label>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-outline" id="btnAiChatGPT" disabled>Gửi ChatGPT</button>
+          <button class="btn btn-outline" id="btnAiGemini" disabled>Gửi Gemini</button>
+          <button class="btn btn-outline" id="btnAiCopy" disabled>Chép prompt</button>
+        </div>
+        <label for="aiDomReply">Kết quả AI (có thể dán JSON nếu cần)</label>
+        <textarea id="aiDomReply" rows="3"></textarea>
+        <button class="btn btn-outline" id="btnAiApply">Kiểm tra lại selector</button>
+        <div class="status" id="aiDomStatus" aria-live="polite"></div>
+        <details style="margin-top:8px;">
+          <summary>Nhật ký thực thi AI</summary>
+          <textarea id="aiDomLogs" rows="8" readonly aria-label="Nhật ký thực thi AI"></textarea>
+        </details>
+      </details>
     </div>
   </div>
 
@@ -205,38 +252,59 @@
 
   <div class="tab-content" id="tab-crawl">
     <div class="section">
-      <div class="section-title">Start Crawling</div>
-      <label>Current page URL</label>
+      <div class="section-title">Tải truyện</div>
+      <label>URL trang truyện</label>
       <input type="text" id="crawlUrl" placeholder="https://...">
-      <label>Site config</label>
-      <select id="crawlSite">
-        <option value="">-- Select site --</option>
-      </select>
-      <label>Number of pages (0 = all)</label>
-      <input type="number" id="crawlPages" value="0" min="0" placeholder="0">
-      <label>Output format</label>
+      <button class="btn btn-outline" id="btnUseStoryTab" style="margin-bottom:8px;">Dùng tab đang mở</button>
+      <label>Định dạng xuất</label>
       <select id="crawlFormat">
-        <option value="epub" selected>EPUB (recommended)</option>
+        <option value="epub" selected>EPUB</option>
         <option value="html">HTML</option>
         <option value="md">Markdown</option>
         <option value="txt">Plain text</option>
       </select>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btnCrawl">Quét danh sách chương</button>
+        <button class="btn btn-success" id="btnConfirmDownload" disabled hidden>Tải</button>
+      </div>
+      <div class="status" id="crawlStatus" aria-live="polite"></div>
+      <div id="scanReview" hidden style="margin:10px 0;">
+        <p id="scanSummary" style="font-weight:600;"></p>
+        <p id="scanStop" style="margin:4px 0;"></p>
+        <details style="margin:8px 0;">
+          <summary>Xem nội dung mẫu và chi tiết</summary>
+          <pre id="scanSamples" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;"></pre>
+        </details>
+      </div>
+      <details style="margin-top:10px;">
+        <summary>Tùy chọn và tải chương lẻ</summary>
+      <label>Site config</label>
+      <select id="crawlSite">
+        <option value="">-- Select site --</option>
+      </select>
+      <label>Book title (optional)</label>
+      <input type="text" id="crawlBookTitle" placeholder="e.g. Nguyệt Minh Thiên Lý">
+      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Used as the EPUB/HTML title. Leave blank to use the first chapter title.</div>
+      <label>Number of pages (0 = all)</label>
+      <input type="number" id="crawlPages" value="0" min="0" placeholder="0">
       <div class="checkbox-row">
         <input type="checkbox" id="crawlJs">
         <label for="crawlJs">Use browser (JS rendering)</label>
       </div>
-      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#1e40af;">
-        <strong>Crawl All Chapters</strong> works only from a novel's main/index page. <strong>Crawl Current Chapter</strong> works only from an individual chapter page. CDP settings are under <strong>Settings</strong>.
-      </div>
       <div class="btn-row">
-        <button class="btn btn-outline" id="btnTestCrawl">Crawl Current Chapter</button>
-        <button class="btn btn-success" id="btnCrawl">Crawl All Chapters</button>
+        <button class="btn btn-outline" id="btnTestCrawl">Test Crawl</button>
+        <button class="btn btn-outline" id="btnCurrentChapter">Crawl Current Chapter</button>
       </div>
-      <div class="status" id="crawlStatus"></div>
+      </details>
+      <div class="btn-row" style="margin-top:8px;">
+        <button class="btn btn-outline" id="btnDashboard" disabled>Open Crawl Dashboard</button>
+        <button class="btn btn-outline" id="btnCancel" disabled>Cancel Crawl</button>
+      </div>
       <div class="result-box retry-queue" id="retryQueue"></div>
     </div>
   </div>
 
   <script src="popup.js"></script>
+  <script src="ai_dom.js"></script>
 </body>
 </html>

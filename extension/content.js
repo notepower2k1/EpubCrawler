@@ -1,4 +1,6 @@
 (function() {
+  if (location.hostname === "localhost" && location.port === "5000" && location.pathname.startsWith("/dashboard/")) return;
+
   let pickingMode = null;
   let highlightEl = null;
   let previewMode = null;
@@ -7,6 +9,9 @@
   let widgetVisible = false;
   let listPickStage = null;
   let listContainer = null;
+  let sampleLinks = [];
+  let pickedExcludeSelectors = [];
+  let excludeElements = [];
 
   function buildSelector(el) {
     if (!el || el === document.body || el === document.documentElement) return "body";
@@ -108,15 +113,61 @@
     return `${candidate.selector} ${tag}`;
   }
 
+  function isLikelyChapterLink(anchor) {
+    const text = (anchor.textContent || "").trim();
+    return /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i.test(text) ||
+      /(?:\/|[-_])(?:chapter|chap|chuong|chương|c)[-_]?\d+(?:[-_]\d+)?(?:\/|$)|[?&](?:chapter|chap|chuong|chương)=\d+/i.test(anchor.href || "");
+  }
+
+  function isExtraChapterLink(anchor) {
+    const text = (anchor.textContent || "").trim();
+    return /^(?:pn|nt)\s*[-_.:#]*\d+/i.test(text) ||
+      /(?:\/|[-_])(?:pn|nt)[-_]?\d+(?:[-_]\d+)?(?:\/|$)/i.test(anchor.href || "");
+  }
+
+  function isChapterListLink(anchor) {
+    return isLikelyChapterLink(anchor) || isExtraChapterLink(anchor);
+  }
+
   function findSampleChapterLink(container) {
-    const anchors = Array.from(container.querySelectorAll("a[href]"));
-    const chapterText = /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i;
-    const chapterPath = /(?:\/chuong[-_/]|[?&]chuong=)/i;
-    return (
-      anchors.find(anchor => chapterText.test((anchor.textContent || "").trim())) ||
-      anchors.find(anchor => chapterPath.test(anchor.href || "")) ||
-      null
-    );
+    return Array.from(container.querySelectorAll("a[href]")).find(isChapterListLink) || null;
+  }
+
+  function chapterLinkSelectorForSample(sample) {
+    try {
+      const url = new URL(sample.href, window.location.href);
+      const path = url.pathname.replace(/\/+$/, "");
+      const slug = path.split("/").pop();
+      const pathMatch = slug.match(
+        /^(.*?(?:chapter|chap|chuong|chương|c)[-_]?)(\d+)(?:[-_]\d+)?$/i,
+      );
+      if (pathMatch) {
+        const prefix = pathMatch[1].replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        return `a[href*="${prefix}"]`;
+      }
+      const extraMatch = slug.match(/^(.*?[-_](?:pn|nt)[-_]?)(\d+)(?:[-_]\d+)?$/i);
+      if (extraMatch) {
+        const prefix = extraMatch[1].replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        return `a[href*="${prefix}"]`;
+      }
+      for (const key of url.searchParams.keys()) {
+        if (/^(chapter|chap|chuong|chương|c)$/i.test(key)) {
+          return `a[href*="${key}="]`;
+        }
+      }
+    } catch (error) {
+      // Fall back to all links in the picked container.
+    }
+    return "a";
+  }
+
+  function chapterLinkSelector(samples) {
+    const sampleList = Array.isArray(samples) ? samples : [samples];
+    const selectors = sampleList.map(chapterLinkSelectorForSample);
+    const specific = [...new Set(selectors.filter(selector => selector !== "a"))];
+    if (!specific.length || selectors.includes("a")) return "a";
+    if (specific.length === 1) return specific[0];
+    return `:is(${specific.join(", ")})`;
   }
 
   function findListContainer(el) {
@@ -125,15 +176,13 @@
     let depth = 0;
 
     while (current && current !== document.body && current !== document.documentElement) {
-      const chapterLinks = Array.from(current.querySelectorAll("a[href]")).filter(anchor => {
-        const text = (anchor.textContent || "").trim();
-        return /(?:chapter|chap|chuong|chương)\s*[-_.:#]*\d+/i.test(text) ||
-          /(?:\/chuong[-_/]|[?&]chuong=)/i.test(anchor.href || "");
-      });
+      const chapterLinks = Array.from(current.querySelectorAll("a[href]")).filter(isChapterListLink);
       if (chapterLinks.length > 1) {
+        const totalLinks = current.querySelectorAll("a[href]").length;
         candidates.push({
           element: current,
           links: chapterLinks.length,
+          precision: chapterLinks.length / Math.max(totalLinks, 1),
           named: looksLikeChapterContainer(current),
           depth,
         });
@@ -144,27 +193,17 @@
 
     candidates.sort((a, b) => {
       if (a.named !== b.named) return b.named - a.named;
-      if (a.links !== b.links) return b.links - a.links;
+      if (a.precision !== b.precision) return b.precision - a.precision;
       return a.depth - b.depth;
     });
     return candidates[0] ? candidates[0].element : el;
   }
 
-  function selectorFromPickedContainer(container, sample) {
-    const containerSelector = buildSelector(container);
-    const samplePattern = linkPattern(sample);
-    const matches = Array.from(container.querySelectorAll("a[href]"))
-      .filter(anchor => isSameChapterLink(anchor, sample, samplePattern));
-    const candidate = {
-      selector: containerSelector,
-      matches: matches.length,
-      total: matches.length,
-      precision: 1,
-      named: true,
-      depth: 0,
-    };
-    const refinedSelector = refineChapterContainerSelector(candidate, sample, samplePattern);
-    return `${refinedSelector} a`;
+  function selectorFromSampleLinks(samples) {
+    const selectors = [...new Set(
+      samples.map(sample => findChapterListSelector(sample)).filter(Boolean),
+    )];
+    return selectors.join(", ");
   }
 
   function findChapterListSelector(el) {
@@ -216,7 +255,7 @@
       sample,
       samplePattern,
     );
-    return `${refinedSelector} a`;
+    return `${refinedSelector} ${chapterLinkSelector([sample])}`;
   }
 
   function getSelector(el, mode) {
@@ -233,6 +272,83 @@
     }
 
     return buildSelector(el);
+  }
+
+  function finishListPick() {
+    if (!listContainer || !sampleLinks.length) return;
+    const selector = selectorFromSampleLinks(sampleLinks);
+    exitPicker();
+    showPreview(selector, "list");
+  }
+
+  function updateListSampleBanner() {
+    const instruction = document.querySelector("#wte-picker-banner span");
+    if (!instruction) return;
+    instruction.innerHTML = `Step 2: Click chapter samples. Selected ${sampleLinks.length}.<br><small>Choose samples from every separate list (normal and extra chapters), then press <b>Use samples</b>.</small>`;
+    let finish = document.querySelector("#wte-finish-list-pick");
+    if (!finish) {
+      finish = document.createElement("button");
+      finish.id = "wte-finish-list-pick";
+      finish.style.cssText = "background:#16a34a;color:white;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-weight:600;pointer-events:auto;";
+      instruction.parentElement.appendChild(finish);
+      finish.addEventListener("click", finishListPick);
+    }
+    finish.textContent = sampleLinks.length ? "Use samples" : "Select a sample";
+    finish.disabled = !sampleLinks.length;
+    finish.style.opacity = sampleLinks.length ? "1" : "0.6";
+  }
+
+  function updateExcludeBanner() {
+    const instruction = document.querySelector("#wte-picker-banner span");
+    if (!instruction) return;
+    instruction.innerHTML = `Click each DOM block to exclude. Selected ${pickedExcludeSelectors.length}.<br><small>Pick all ads, share buttons or navigation blocks, then press <b>Confirm excludes</b>.</small>`;
+    let finish = document.querySelector("#wte-finish-exclude-pick");
+    if (!finish) {
+      finish = document.createElement("button");
+      finish.id = "wte-finish-exclude-pick";
+      finish.style.cssText = "background:#16a34a;color:white;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-weight:600;pointer-events:auto;";
+      instruction.parentElement.appendChild(finish);
+      finish.addEventListener("click", finishExcludePick);
+    }
+    finish.textContent = pickedExcludeSelectors.length ? "Confirm excludes" : "Select a DOM";
+    finish.disabled = !pickedExcludeSelectors.length;
+    finish.style.opacity = pickedExcludeSelectors.length ? "1" : "0.6";
+  }
+
+  function pickExcludeSelector(element) {
+    const selector = getSelector(element, "exclude");
+    if (!selector || pickedExcludeSelectors.includes(selector)) return;
+    pickedExcludeSelectors.push(selector);
+    document.querySelectorAll(selector).forEach(target => {
+      if (!excludeElements.includes(target)) {
+        target._wteExcludePrevOutline = target.style.outline;
+        target._wteExcludePrevBg = target.style.backgroundColor;
+        excludeElements.push(target);
+      }
+      target.style.outline = "3px solid #f59e0b";
+      target.style.backgroundColor = "rgba(245,158,11,0.15)";
+    });
+    updateExcludeBanner();
+  }
+
+  function finishExcludePick() {
+    if (!pickedExcludeSelectors.length) return;
+    const selector = pickedExcludeSelectors.join("\n");
+    exitPicker();
+    chrome.storage.local.set({
+      pickedElement: {
+        selector,
+        type: "exclude",
+        url: window.location.href,
+        timestamp: Date.now(),
+      },
+    });
+    chrome.runtime.sendMessage({
+      action: "elementPicked",
+      selector,
+      type: "exclude",
+      url: window.location.href,
+    });
   }
 
   function onMouseOver(e) {
@@ -256,6 +372,8 @@
 
   function onClick(e) {
     if (!pickingMode) return;
+    if (e.target.closest && e.target.closest("#wte-picker-banner")) return;
+    if (e.target.closest && e.target.closest("#wte-widget")) return;
     e.preventDefault();
     e.stopPropagation();
     const el = e.target;
@@ -266,20 +384,21 @@
       listPickStage = "sample";
       listContainer._wteListPickOutline = listContainer.style.outline;
       listContainer.style.outline = "3px solid #16a34a";
-      const instruction = document.querySelector("#wte-picker-banner span");
-      if (instruction) {
-        instruction.innerHTML = "Step 2/2: Click one chapter inside the selected list. The extension will select all chapters.<br><small>Press <b>Esc</b> to cancel.</small>";
-      }
+      sampleLinks = [];
+      updateListSampleBanner();
       return;
     }
 
     if (mode === "list" && listPickStage === "sample") {
       const sample = el.closest && el.closest("a[href]");
-      if (!sample || !listContainer || !listContainer.contains(sample)) return;
-      const selector = selectorFromPickedContainer(listContainer, sample);
-      listPickStage = null;
-      exitPicker();
-      showPreview(selector, mode);
+      if (!sample) return;
+      if (!sampleLinks.includes(sample)) sampleLinks.push(sample);
+      updateListSampleBanner();
+      return;
+    }
+
+    if (mode === "exclude") {
+      pickExcludeSelector(el);
       return;
     }
 
@@ -314,7 +433,16 @@
       delete listContainer._wteListPickOutline;
       listContainer = null;
     }
+    for (const element of excludeElements) {
+      element.style.outline = element._wteExcludePrevOutline || "";
+      element.style.backgroundColor = element._wteExcludePrevBg || "";
+      delete element._wteExcludePrevOutline;
+      delete element._wteExcludePrevBg;
+    }
+    excludeElements = [];
     listPickStage = null;
+    sampleLinks = [];
+    pickedExcludeSelectors = [];
     const banner = document.getElementById("wte-picker-banner");
     if (banner) banner.remove();
     document.body.style.cursor = "";
@@ -344,7 +472,7 @@
     banner.innerHTML = `
       <div style="background:#1f2937;color:white;padding:12px 16px;border-radius:8px;
                   font-family:sans-serif;font-size:13px;display:flex;align-items:center;gap:12px;
-                  box-shadow:0 4px 12px rgba(0,0,0,0.3);max-width:600px;">
+                  box-shadow:0 4px 12px rgba(0,0,0,0.3);max-width:600px;pointer-events:none;">
         <span style="background:${countColor};color:white;padding:2px 8px;border-radius:4px;font-weight:600;font-size:12px;">
           ${countText}
         </span>
@@ -353,18 +481,18 @@
         </code>
         <button id="wte-confirm-pick"
                 style="background:#16a34a;color:white;border:none;padding:6px 16px;
-                       border-radius:4px;cursor:pointer;font-weight:600;font-size:12px;white-space:nowrap;"
+                       border-radius:4px;cursor:pointer;font-weight:600;font-size:12px;white-space:nowrap;pointer-events:auto;"
                 ${confirmDisabled}>
           Confirm
         </button>
         <button id="wte-cancel-pick"
                 style="background:#6b7280;color:white;border:none;padding:6px 12px;
-                       border-radius:4px;cursor:pointer;font-size:12px;white-space:nowrap;">
+                       border-radius:4px;cursor:pointer;font-size:12px;white-space:nowrap;pointer-events:auto;">
           Retry
         </button>
       </div>
     `;
-    banner.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;`;
+    banner.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;`;
     document.body.appendChild(banner);
     
     document.getElementById("wte-confirm-pick").addEventListener("click", confirmPick);
@@ -409,6 +537,9 @@
     pickingMode = type;
     listPickStage = type === "list" ? "container" : null;
     listContainer = null;
+    sampleLinks = [];
+    pickedExcludeSelectors = [];
+    excludeElements = [];
     document.addEventListener("mouseover", onMouseOver, true);
     document.addEventListener("mouseout", onMouseOut, true);
     document.addEventListener("click", onClick, true);
@@ -417,51 +548,76 @@
     const banner = document.createElement("div");
     banner.id = "wte-picker-banner";
     const instruction = type === "list"
-      ? "Step 1/2: Click the block containing the full chapter list."
+      ? "Step 1: Click any block containing a chapter list."
+      : type === "exclude"
+        ? "Click a DOM block to exclude from the extracted content."
+      : type === "title"
+        ? "Click the chapter title DOM."
       : "Click the main chapter content area. The extension will select the full content.";
     banner.innerHTML = `
       <div style="background:#2563eb;color:white;padding:8px 16px;border-radius:8px;
                   font-family:sans-serif;font-size:14px;display:flex;align-items:center;gap:12px;
-                  box-shadow:0 4px 12px rgba(0,0,0,0.3);">
+                  box-shadow:0 4px 12px rgba(0,0,0,0.3);pointer-events:none;">
         <span>${instruction}<br><small>Press <b>Esc</b> to cancel.</small></span>
         <button id="wte-picker-cancel"
                 style="background:white;color:#2563eb;border:none;padding:4px 12px;
-                       border-radius:4px;cursor:pointer;font-weight:600;">Cancel</button>
+                       border-radius:4px;cursor:pointer;font-weight:600;pointer-events:auto;">Cancel</button>
       </div>
     `;
-    banner.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;`;
+    banner.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;`;
     document.body.appendChild(banner);
     document.getElementById("wte-picker-cancel").addEventListener("click", exitPicker);
+    if (type === "exclude") updateExcludeBanner();
   }
 
   function createWidget() {
     const widget = document.createElement("div");
     widget.id = "wte-widget";
     widget.innerHTML = `
-      <div id="wte-widget-toggle" style="
+      <button type="button" id="wte-widget-toggle" aria-label="WebToEpub" aria-expanded="false" style="
         width:48px;height:48px;border-radius:50%;background:#2563eb;color:white;
         display:flex;align-items:center;justify-content:center;cursor:pointer;
+        border:0;padding:0;
         box-shadow:0 4px 12px rgba(0,0,0,0.3);font-size:20px;font-weight:bold;
         transition:transform 0.2s;">
         W
-      </div>
+      </button>
       <div id="wte-widget-panel" style="
         display:none;position:absolute;bottom:56px;right:0;width:200px;
         background:white;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.2);
         padding:12px;font-family:sans-serif;">
         <div style="font-size:13px;font-weight:600;margin-bottom:8px;color:#1f2937;">
-          WebNovelCrawler
+          WebToEpub
         </div>
+        <div class="wte-widget-actions">
+          <button type="button" data-wte-section="ai">Phân tích DOM bằng AI</button>
+          <button type="button" data-wte-section="crawl">Tải chương / xuất file</button>
+          <button type="button" data-wte-section="config">Cấu hình trang</button>
+          <div id="wte-open-status" role="status"></div>
+        </div>
+        <details class="wte-widget-pickers">
+          <summary>Chọn DOM bằng tay</summary>
         <button id="wte-pick-content" style="
           width:100%;padding:8px;margin-bottom:6px;background:#2563eb;color:white;
           border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:500;">
           Pick Content
+        </button>
+        <button id="wte-pick-title" style="
+          width:100%;padding:8px;margin-bottom:6px;background:#7c3aed;color:white;
+          border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:500;">
+          Pick Chapter Title
         </button>
         <button id="wte-pick-list" style="
           width:100%;padding:8px;background:#16a34a;color:white;
           border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:500;">
           Pick Chapter List
         </button>
+        <button id="wte-pick-exclude" style="
+          width:100%;padding:8px;margin-top:6px;background:#f59e0b;color:white;
+          border:none;border-radius:4px;cursor:pointer;font-size:12px;font-weight:500;">
+          Pick Exclude DOM
+        </button>
+        </details>
       </div>
     `;
     widget.style.cssText = `
@@ -472,19 +628,45 @@
     const toggle = document.getElementById("wte-widget-toggle");
     const panel = document.getElementById("wte-widget-panel");
     const pickContent = document.getElementById("wte-pick-content");
+    const pickTitle = document.getElementById("wte-pick-title");
     const pickList = document.getElementById("wte-pick-list");
+    const pickExclude = document.getElementById("wte-pick-exclude");
 
     toggle.addEventListener("click", () => {
       widgetVisible = !widgetVisible;
       panel.style.display = widgetVisible ? "block" : "none";
+      toggle.setAttribute("aria-expanded", String(widgetVisible));
+    });
+
+    widget.querySelectorAll("[data-wte-section]").forEach(button => {
+      button.addEventListener("click", async event => {
+        if (!event.isTrusted) return;
+        const status = widget.querySelector("#wte-open-status");
+        try {
+          const result = await chrome.runtime.sendMessage({action: "wteOpenPanel", section: button.dataset.wteSection});
+          if (!result?.ok) throw new Error("Cannot open panel");
+          status.textContent = "";
+          if (widgetVisible) toggle.click();
+        } catch {
+          status.textContent = "Chưa mở được bảng. Thử mở từ biểu tượng WebToEpub trên thanh công cụ.";
+        }
+      });
     });
 
     pickContent.addEventListener("click", () => {
       startPicker("content");
     });
 
+    pickTitle.addEventListener("click", () => {
+      startPicker("title");
+    });
+
     pickList.addEventListener("click", () => {
       startPicker("list");
+    });
+
+    pickExclude.addEventListener("click", () => {
+      startPicker("exclude");
     });
   }
 

@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crawl Dashboard</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #1f2937; background: #f3f4f6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #1d4ed8; color: white; padding: 18px max(20px, calc((100% - 1180px) / 2)); }
+    header h1 { margin: 0 0 4px; font-size: 22px; }
+    header small { opacity: .85; }
+    main { max-width: 1180px; margin: 20px auto; padding: 0 20px 40px; }
+    .panel { background: white; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px #0000000b; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, .button { border: 1px solid #d1d5db; border-radius: 6px; padding: 8px 12px; background: white; color: #1f2937; cursor: pointer; text-decoration: none; font-size: 13px; }
+    button:hover, .button:hover { background: #f3f4f6; }
+    button.primary, .button.primary { color: white; background: #2563eb; border-color: #2563eb; }
+    button.success { color: white; background: #16a34a; border-color: #16a34a; }
+    button.danger { color: white; background: #dc2626; border-color: #dc2626; }
+    button:disabled, .button.disabled { opacity: .45; pointer-events: none; }
+    .status-line { margin-left: auto; font-size: 13px; color: #4b5563; }
+    .progress-track { height: 14px; background: #e5e7eb; border-radius: 99px; overflow: hidden; margin: 14px 0 8px; }
+    .progress-bar { height: 100%; width: 0; background: #2563eb; transition: width .2s ease; }
+    .current { color: #4b5563; font-size: 13px; min-height: 20px; }
+    .stats { display: grid; grid-template-columns: repeat(5, minmax(110px, 1fr)); gap: 10px; }
+    .stat { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; }
+    .stat strong { display: block; font-size: 22px; }
+    .stat span { color: #6b7280; font-size: 12px; }
+    details summary { cursor: pointer; font-weight: 600; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; color: #4b5563; font-size: 12px; }
+    .section-heading { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .section-heading h2 { margin: 0; font-size: 17px; }
+    select { border: 1px solid #d1d5db; border-radius: 6px; padding: 7px 8px; background: white; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-top: 1px solid #e5e7eb; vertical-align: top; }
+    th { color: #6b7280; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+    tr.review { background: #fffbeb; }
+    tr.skipped { background: #fef2f2; }
+    .chapter-name { font-weight: 600; max-width: 380px; overflow-wrap: anywhere; }
+    .chapter-title { color: #6b7280; font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+    .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+    .badge { display: inline-block; border-radius: 99px; padding: 2px 7px; background: #e5e7eb; color: #4b5563; font-size: 11px; white-space: nowrap; }
+    .badge.warn { background: #fef3c7; color: #92400e; }
+    .badge.error { background: #fee2e2; color: #991b1b; }
+    .empty { color: #6b7280; padding: 18px 8px; text-align: center; }
+    .pagination { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 14px; font-size: 13px; }
+    dialog { width: min(1000px, 94vw); height: min(820px, 90vh); padding: 0; border: 0; border-radius: 10px; box-shadow: 0 20px 60px #0005; }
+    dialog::backdrop { background: #11182799; }
+    .preview-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; padding: 14px 16px; border-bottom: 1px solid #e5e7eb; }
+    .preview-head strong { display: block; overflow-wrap: anywhere; }
+    .preview-head small { display: block; color: #6b7280; margin-top: 4px; overflow-wrap: anywhere; }
+    #previewFrame { display: block; width: 100%; height: calc(100% - 72px); border: 0; background: #fff; }
+    @media (max-width: 760px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .status-line { width: 100%; margin-left: 0; }
+      .section-heading { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Crawl Dashboard</h1>
+    <small id="jobLabel">Loading job...</small>
+  </header>
+  <main>
+    <section class="panel">
+      <div class="toolbar">
+        <button id="refreshButton" class="primary">Refresh</button>
+        <button id="cancelButton" class="danger" hidden>Cancel Crawl</button>
+        <button id="retryButton" class="success" hidden>Retry failed</button>
+        <a id="logButton" class="button" target="_blank" rel="noopener">View log</a>
+        <a id="downloadButton" class="button primary disabled">Download output</a>
+        <span id="statusLine" class="status-line">Loading...</span>
+      </div>
+      <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+      <div id="progressText">0 / 0</div>
+      <div id="currentChapter" class="current"></div>
+    </section>
+
+    <section class="panel stats">
+      <div class="stat"><strong id="totalStat">0</strong><span>Total</span></div>
+      <div class="stat"><strong id="savedStat">0</strong><span>Saved</span></div>
+      <div class="stat"><strong id="skippedStat">0</strong><span>Skipped</span></div>
+      <div class="stat"><strong id="reviewStat">0</strong><span>Needs review</span></div>
+      <div class="stat"><strong id="imageStat">0</strong><span>With images</span></div>
+    </section>
+
+    <section class="panel">
+      <details>
+        <summary>Config used for this job</summary>
+        <pre id="configText"></pre>
+      </details>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <h2>Chapters</h2>
+        <select id="filterSelect">
+          <option value="all">All checkpoints</option>
+          <option value="review">Needs review</option>
+          <option value="success">Saved</option>
+          <option value="skipped">Skipped</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Chapter</th><th>Status / flags</th><th>Content</th><th>Action</th></tr></thead>
+          <tbody id="chapterRows"></tbody>
+        </table>
+      </div>
+      <div id="emptyText" class="empty" hidden>No chapter checkpoint yet.</div>
+      <div class="pagination">
+        <button id="previousButton">Previous</button>
+        <span id="pageText">Page 1</span>
+        <button id="nextButton">Next</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="previewDialog">
+    <div class="preview-head">
+      <div><strong id="previewTitle"></strong><small id="previewInfo"></small></div>
+      <button id="closePreview">Close</button>
+    </div>
+    <iframe id="previewFrame" sandbox=""></iframe>
+  </dialog>
+
+  <script>
+    const API = `${location.origin}/api`;
+    const pathParts = location.pathname.split('/').filter(Boolean);
+    const jobId = decodeURIComponent(pathParts[pathParts.length - 1] || '');
+    const pageSize = 100;
+    let job = null;
+    let chapters = [];
+    let page = 0;
+    let loading = false;
+    let previewRequest = 0;
+
+    const $ = id => document.getElementById(id);
+    const escapeText = value => String(value ?? '');
+    const fetchJson = async (url, options) => {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+      return data;
+    };
+
+    function labelFlag(flag) {
+      return ({
+        'has-images': 'images',
+        'short-content': 'short content',
+        'missing-title': 'missing title',
+        'exclude-remains': 'exclude remains',
+        'invalid-exclude-selector': 'invalid exclude',
+        skipped: 'skipped',
+      })[flag] || flag;
+    }
+
+    function badge(text, error = false) {
+      const span = document.createElement('span');
+      span.className = `badge ${error ? 'error' : 'warn'}`;
+      span.textContent = text;
+      return span;
+    }
+
+    function filteredChapters() {
+      const filter = $('filterSelect').value;
+      if (filter === 'review') return chapters.filter(item => item.needs_review);
+      if (filter === 'success') return chapters.filter(item => item.status === 'success');
+      if (filter === 'skipped') return chapters.filter(item => item.status === 'skipped');
+      return chapters;
+    }
+
+    function renderRows() {
+      const rows = $('chapterRows');
+      rows.replaceChildren();
+      const filtered = filteredChapters();
+      const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+      page = Math.min(page, pageCount - 1);
+      const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+      $('emptyText').hidden = visible.length !== 0;
+      for (const item of visible) {
+        const row = document.createElement('tr');
+        if (item.needs_review) row.classList.add('review');
+        if (item.status === 'skipped') row.classList.add('skipped');
+
+        const number = document.createElement('td');
+        number.textContent = String((item.index ?? 0) + 1);
+        const name = document.createElement('td');
+        const nameText = document.createElement('div');
+        nameText.className = 'chapter-name';
+        nameText.textContent = item.name || '(unnamed)';
+        name.appendChild(nameText);
+        if (item.title && item.title !== item.name) {
+          const title = document.createElement('div');
+          title.className = 'chapter-title';
+          title.textContent = item.title;
+          name.appendChild(title);
+        }
+        const status = document.createElement('td');
+        const statusText = document.createElement('div');
+        statusText.textContent = item.status === 'success' ? 'saved' : 'skipped';
+        status.appendChild(statusText);
+        const flags = document.createElement('div');
+        flags.className = 'badges';
+        for (const flag of item.flags || []) flags.appendChild(badge(labelFlag(flag), item.status === 'skipped'));
+        status.appendChild(flags);
+        const content = document.createElement('td');
+        content.textContent = item.status === 'success'
+          ? `${item.character_count || 0} chars, ${item.image_count || 0} images`
+          : (item.error || 'No content');
+        const action = document.createElement('td');
+        if (item.status === 'success') {
+          const button = document.createElement('button');
+          button.textContent = 'Preview';
+          button.addEventListener('click', () => previewChapter(item));
+          action.appendChild(button);
+        } else if (item.url) {
+          const link = document.createElement('a');
+          link.className = 'button';
+          link.href = item.url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = 'Open URL';
+          action.appendChild(link);
+        }
+        row.append(number, name, status, content, action);
+        rows.appendChild(row);
+      }
+      $('pageText').textContent = `Page ${page + 1} / ${pageCount}`;
+      $('previousButton').disabled = page === 0;
+      $('nextButton').disabled = page >= pageCount - 1;
+    }
+
+    function renderJob() {
+      if (!job) return;
+      const total = job.total || chapters.length || 0;
+      const progress = Math.min(total, job.progress || 0);
+      const percent = total ? Math.round(progress * 100 / total) : 0;
+      $('jobLabel').textContent = `Job ${jobId} · ${job.config?.site || ''}`;
+      $('statusLine').textContent = job.status || 'unknown';
+      $('progressBar').style.width = `${percent}%`;
+      $('progressText').textContent = `${progress} / ${total} (${percent}%)`;
+      $('currentChapter').textContent = job.current ? `Current: ${job.current}` : '';
+      $('totalStat').textContent = String(total);
+      $('savedStat').textContent = String(job.completed || chapters.filter(item => item.status === 'success').length);
+      $('skippedStat').textContent = String(job.skipped || chapters.filter(item => item.status === 'skipped').length);
+      $('reviewStat').textContent = String(chapters.filter(item => item.needs_review).length);
+      $('imageStat').textContent = String(chapters.filter(item => (item.image_count || 0) > 0).length);
+      $('configText').textContent = JSON.stringify(job.config || {}, null, 2);
+      $('logButton').href = `${API}/crawl/${jobId}/log`;
+      const done = job.status === 'done' && !job.test_only;
+      $('downloadButton').href = `${API}/download/${jobId}`;
+      $('downloadButton').classList.toggle('disabled', !done);
+      const cancellable = job.status === 'running' || job.status === 'cancelling';
+      $('cancelButton').hidden = !cancellable;
+      $('cancelButton').disabled = job.status === 'cancelling';
+      const retryable = (job.retry_queue || []).length > 0 && job.status !== 'running';
+      $('retryButton').hidden = !retryable;
+    }
+
+    async function previewChapter(item) {
+      const requestId = ++previewRequest;
+      try {
+        const data = await fetchJson(`${API}/crawl/${jobId}/chapters/${item.index}`);
+        if (requestId !== previewRequest) return;
+        const chapter = data.chapter || item;
+        const dialog = $('previewDialog');
+        $('previewTitle').textContent = chapter.title || chapter.name || 'Chapter preview';
+        $('previewInfo').textContent = `${chapter.url || ''} · ${chapter.character_count || 0} chars · ${chapter.image_count || 0} images`;
+        if (!dialog.open) dialog.showModal();
+        const frame = document.createElement('iframe');
+        frame.id = 'previewFrame';
+        frame.setAttribute('sandbox', '');
+        $('previewFrame').replaceWith(frame);
+        frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{background:#fff;color:#111827}body{font-family:serif;line-height:1.7;max-width:50rem;margin:2rem auto;padding:0 1rem}img{max-width:100%;height:auto}</style></head><body>${data.content_html || '<p>No saved content.</p>'}</body></html>`;
+      } catch (error) {
+        if (requestId !== previewRequest) return;
+        alert(`Preview failed: ${error.message}`);
+      }
+    }
+
+    async function refresh() {
+      if (loading) return;
+      loading = true;
+      try {
+        const [status, checkpointData] = await Promise.all([
+          fetchJson(`${API}/crawl/${jobId}`),
+          fetchJson(`${API}/crawl/${jobId}/chapters`),
+        ]);
+        job = status;
+        chapters = checkpointData.items || [];
+        renderJob();
+        renderRows();
+      } catch (error) {
+        $('statusLine').textContent = `Error: ${error.message}`;
+      } finally {
+        loading = false;
+      }
+    }
+
+    $('refreshButton').addEventListener('click', refresh);
+    $('cancelButton').addEventListener('click', async () => {
+      if (!confirm('Cancel this crawl?')) return;
+      $('cancelButton').disabled = true;
+      try {
+        await fetchJson(`${API}/crawl/${jobId}/cancel`, { method: 'POST' });
+        await refresh();
+      } catch (error) {
+        alert(`Cancel failed: ${error.message}`);
+        $('cancelButton').disabled = false;
+      }
+    });
+    $('filterSelect').addEventListener('change', () => { page = 0; renderRows(); });
+    $('previousButton').addEventListener('click', () => { page -= 1; renderRows(); });
+    $('nextButton').addEventListener('click', () => { page += 1; renderRows(); });
+    function closePreview() {
+      previewRequest += 1;
+      if ($('previewDialog').open) $('previewDialog').close();
+    }
+
+    $('closePreview').addEventListener('click', closePreview);
+    $('retryButton').addEventListener('click', async () => {
+      $('retryButton').disabled = true;
+      try {
+        await fetchJson(`${API}/crawl/${jobId}/retry`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        await refresh();
+      } catch (error) {
+        alert(`Retry failed: ${error.message}`);
+      } finally {
+        $('retryButton').disabled = false;
+      }
+    });
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>
