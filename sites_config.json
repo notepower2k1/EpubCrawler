@@ -3,13 +3,15 @@
     "name": "Mộng Truyện",
     "chapter_list_selector": "a[href*='chuong=']",
     "content_selector": "#noi_dung_truyen",
+    "title_selector": "span.mdv-san-pham-detail-chuong-title-text",
     "chapter_name_filter": "chương|chapter|\\d+",
     "pagination_pattern": "page={n}",
-    "requires_js": true
+    "requires_js": true,
+    "exclude_selectors": []
   },
   "truyenfull.live": {
-    "name": "Truyện Full",
-    "chapter_list_selector": "ul.list-chapter a",
+    "name": "truyenfull",
+    "chapter_list_selector": "#list-chapter ul.list-chapter a",
     "content_selector": "#chapter-c",
     "chapter_name_filter": "chương|chapter|\\d+",
     "pagination_pattern": "trang-{n}",
@@ -22,5 +24,21 @@
     "chapter_name_filter": "chương|chapter|\\d+",
     "pagination_pattern": "page={n}",
     "requires_js": true
+  },
+  "homeintree.wordpress.com": {
+    "name": "HomeInTree",
+    "chapter_list_selector": "#post-15377 > div > p:nth-of-type(19) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(20) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(21) a[href*=\"nguyet-minh-thien-ly-c\"], div.entry-content a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(23) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(27) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(30) > a:nth-of-type(1), #post-15377 > div > p:nth-of-type(31) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(38) a[href*=\"nguyet-minh-thien-ly-c\"], #post-15377 > div > p:nth-of-type(40) a[href*=\"nguyet-minh-thien-ly-pn\"], #post-15377 > div > p:nth-of-type(41) a[href*=\"nguyet-minh-thien-ly-pn\"], #post-15377 > div > p:nth-of-type(42) > a",
+    "content_selector": "div.entry-content",
+    "title_selector": "#masthead > div > h1",
+    "chapter_name_filter": "chương|chapter|\\d+",
+    "pagination_pattern": "",
+    "requires_js": false,
+    "exclude_selectors": [
+      "p.has-text-align-center.wp-block-paragraph",
+      "div.wordads-ad-wrapper.wordads-ad-wrapper--gutenberg_rectangle",
+      "div.sd-block.sd-rating",
+      "div.robots-nocontent.sd-block.sd-social.sd-social-icon-text.sd-sharing",
+      "#jp-post-flair"
+    ]
   }
 }
