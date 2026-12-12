@@ -10,9 +10,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (sender.url === chrome.runtime.getURL("popup.html")
-      && ["wteAiSubmit", "wteAiRead", "wteAiLog"].includes(msg.action)) {
+      && ["wteAiSubmit", "wteAiRead", "wteAiLog", "wteAiCheck", "wteAiOpen"].includes(msg.action)) {
     const operation = {
       wteAiSubmit: submitAiPrompt, wteAiRead: readAiReply,
+      wteAiCheck: checkAiService,
+      wteAiOpen: request => checkAiService({...request, open: true}),
       wteAiLog: request => logAiStep(request.requestId, request.stage, request.metadata),
     }[msg.action];
     operation(msg).then(sendResponse, async () => {
@@ -36,7 +38,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 let aiLogWrites = Promise.resolve();
 function logAiStep(requestId, stage, metadata = {}) {
   const event = {time: new Date().toISOString(), request: requestId?.slice(0, 8), stage, ...metadata};
-  console.info("[WebToEpub AI]", event);
+  console.info("[EpubCrawler AI]", event);
   aiLogWrites = aiLogWrites.catch(() => {}).then(async () => {
     const {wteAiLogs = []} = await chrome.storage.session.get("wteAiLogs");
     await chrome.storage.session.set({wteAiLogs: [...wteAiLogs.slice(-59), event]});
@@ -64,6 +66,86 @@ const aiProviders = {
     stop: "button.stop-button, button[aria-label*='Stop' i], button[aria-label*='Dừng' i]",
   },
 };
+
+// Runs in the provider tab. Return UI state only, never account details or cookies.
+function inspectAiService(origin, composerSelectors) {
+  if (location.origin !== origin) return {state: "unknown"};
+  const visible = node => node.getClientRects().length
+    && getComputedStyle(node).visibility !== "hidden"
+    && !node.closest("[hidden], [aria-hidden='true']");
+  const login = [...document.querySelectorAll("a, button, [role='button']")].some(node =>
+    visible(node) && (/^(log in|sign in|đăng nhập)$/i.test((node.innerText || "").trim())
+      || /\/auth\/login|accounts\.google\.com\/ServiceLogin/i.test(node.getAttribute("href") || "")));
+  if (login) return {state: "login_required"};
+  const accountSelectors = [
+    "[data-testid='profile-button']", "[data-testid='accounts-profile-button']",
+    "[data-testid='user-menu-button']", "a[href*='accounts.google.com/SignOutOptions']",
+    "button[aria-label*='Google Account']", "a[aria-label*='Google Account']",
+    "button[aria-label*='Tài khoản Google']", "a[aria-label*='Tài khoản Google']",
+    "button[aria-label*='Open profile menu']", "button[aria-label*='Account menu']"
+  ].join(",");
+  const account = [...document.querySelectorAll(accountSelectors)].some(visible);
+  const composer = [...document.querySelectorAll(composerSelectors)].some(node =>
+    visible(node) && (node instanceof HTMLTextAreaElement && !node.disabled && !node.readOnly
+      || node.isContentEditable && node.getAttribute("aria-disabled") !== "true"));
+  return {state: account && composer ? "ready" : "unknown"};
+}
+
+async function inspectAiServiceTab(tabId, provider) {
+  const {url, composers} = aiProviders[provider];
+  const tab = await chrome.tabs.get(tabId);
+  const current = new URL(tab.url || url);
+  if (current.hostname === "accounts.google.com" || current.hostname === "auth.openai.com"
+      || /\/auth\/login/.test(current.pathname)) return {state: "login_required"};
+  if (tab.status !== "complete" || current.origin !== new URL(url).origin) return {state: "unknown"};
+  const [{result}] = await chrome.scripting.executeScript({
+    target: {tabId}, func: inspectAiService, args: [new URL(url).origin, composers],
+  });
+  return result || {state: "unknown"};
+}
+
+async function checkAiService({provider, sourceTabId, open = false}) {
+  if (!Object.hasOwn(aiProviders, provider) || !Number.isInteger(sourceTabId)) return {ok: false};
+  const source = await chrome.tabs.get(sourceTabId);
+  const key = "wteAiService:" + provider + ":" + source.windowId;
+  const saved = (await chrome.storage.session.get(key))[key];
+  let tab;
+  if (Number.isInteger(saved)) {
+    try {
+      const candidate = await chrome.tabs.get(saved);
+      const host = new URL(candidate.url || "").hostname;
+      const allowed = provider === "chatgpt" ? ["chatgpt.com", "auth.openai.com"]
+        : ["gemini.google.com", "accounts.google.com"];
+      if (candidate.windowId === source.windowId && allowed.includes(host)) tab = candidate;
+    } catch { /* The user may have closed the service tab. */ }
+  }
+  if (!tab) {
+    tab = await chrome.tabs.create({url: aiProviders[provider].url, windowId: source.windowId, active: open});
+    await chrome.storage.session.set({[key]: tab.id});
+  } else if (open) {
+    await chrome.tabs.update(tab.id, {active: true});
+  }
+  if (open) return {ok: true, state: "unknown", tabId: tab.id};
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    try {
+      const result = await inspectAiServiceTab(tab.id, provider);
+      if (result.state !== "unknown") {
+        if (result.state === "ready") {
+          try {
+            await chrome.tabs.remove(tab.id);
+            await chrome.storage.session.remove(key);
+          } catch { /* A concurrently closed tab is already cleaned up. */ }
+        }
+        return {ok: true, ...result, tabId: tab.id};
+      }
+    } catch {
+      return {ok: true, state: "unknown", tabId: tab.id};
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return {ok: true, state: "unknown", tabId: tab.id};
+}
 
 function fillAiComposer(origin, selectors, prompt) {
   if (location.origin !== origin) return "wrong-page";
@@ -172,17 +254,27 @@ async function submitAiPrompt({provider, prompt, sourceTabId, requestId}) {
   const {url, composers, send} = aiProviders[provider];
   const pendingKey = "wteAiPending:" + sourceTabId;
   const origin = new URL(url).origin;
-  const tab = await chrome.tabs.create({url, active: false});
+  const source = await chrome.tabs.get(sourceTabId);
+  const tab = await chrome.tabs.create({url, windowId: source.windowId, active: true});
   if (!tab.id) return {ok: false};
   await logAiStep(requestId, "ai.tab.opened", {provider, aiTabId: tab.id, promptChars: prompt.length});
   const deadline = Date.now() + 22000;
   let filled = false;
   let toggleClicked = false;
   let temporaryVerified = false;
+  let serviceReady = false;
   while (Date.now() < deadline) {
     const current = await chrome.tabs.get(tab.id);
     if (current.status === "complete" && current.url) {
-      if (new URL(current.url).origin !== origin) break;
+      const readiness = await inspectAiServiceTab(tab.id, provider);
+      serviceReady = readiness.state === "ready";
+      if (readiness.state === "login_required") {
+        return {ok: false, tabId: tab.id, reason: "login_required"};
+      }
+      if (readiness.state !== "ready") {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        continue;
+      }
       if (!temporaryVerified) {
         const [{result: status}] = await chrome.scripting.executeScript({
           target: {tabId: tab.id}, func: checkTemporaryChat, args: [origin, provider, !toggleClicked],
@@ -227,7 +319,8 @@ async function submitAiPrompt({provider, prompt, sourceTabId, requestId}) {
     }
     await new Promise(resolve => setTimeout(resolve, 400));
   }
-  const reason = !temporaryVerified ? "temporary_unverified" : filled ? "send_unavailable" : "composer_unavailable";
+  const reason = !serviceReady ? "service_unavailable" : !temporaryVerified ? "temporary_unverified"
+    : filled ? "send_unavailable" : "composer_unavailable";
   await logAiStep(requestId, "ai.submit.blocked", {provider, reason});
   return {ok: false, tabId: tab.id, reason};
 }

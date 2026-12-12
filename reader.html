@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/reader.css">
+  <script src="/reader.js" defer></script>
+  <title>EpubCrawler — Đọc EPUB</title>
+</head>
+<body class="reader">
+  <header>
+    <a href="/dashboard">← Thư viện truyện</a> · <a id="jobLink">Chi tiết lượt tải</a> · <a id="editLink">Chỉnh sửa sách</a>
+    <h1 id="title">Đang mở EPUB…</h1>
+    <div class="toolbar">
+      <button id="previous" disabled>Mục trước</button>
+      <select id="chapters" aria-label="Mục lục EPUB" disabled></select>
+      <button id="next" disabled>Mục sau</button>
+      <button id="smaller" aria-label="Giảm cỡ chữ">A−</button>
+      <button id="larger" aria-label="Tăng cỡ chữ">A+</button>
+      <button id="theme" aria-pressed="false">Chế độ tối</button>
+      <button id="exportTxt" disabled>Xuất TXT</button>
+      <button id="exportPdf" disabled>Xuất PDF</button>
+    </div>
+  </header>
+  <p id="status" role="status">Đọc trực tiếp từ file EPUB đã xuất. Vị trí đọc được nhớ trên trình duyệt này.</p>
+  <p id="exportStatus" role="status"></p>
+  <iframe id="frame" title="Nội dung EPUB" sandbox="allow-same-origin"></iframe>
+  <article id="printBook"></article>
+</body>
+</html>

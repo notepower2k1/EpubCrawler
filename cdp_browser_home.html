@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WebNovelCrawler CDP Browser</title>
+  <link rel="icon" href="extension/icon48.png">
+  <title>EpubCrawler — Bắt đầu tải truyện</title>
   <style>
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eff6ff; color: #1e3a5f; font-family: "Segoe UI", sans-serif; }
     main { width: min(640px, calc(100% - 48px)); margin: 32px; padding: 32px; border: 1px solid #bfdbfe; border-radius: 14px; background: white; box-shadow: 0 12px 30px rgba(30, 64, 175, .12); }
@@ -13,26 +14,25 @@
     ol { margin: 0; padding-left: 24px; }
     li { margin: 9px 0; }
     code { padding: 2px 5px; border-radius: 4px; background: #e5e7eb; font-family: Consolas, monospace; font-size: .92em; }
-    .port { margin-top: 20px; padding: 10px 12px; border-radius: 8px; background: #dbeafe; font-family: Consolas, monospace; }
+    .logo { float: left; margin-right: 14px; }
+    .port { margin-top: 20px; padding: 10px 12px; border-radius: 8px; background: #dbeafe; display: inline-block; color: #1e40af; font-weight: 600; }
   </style>
 </head>
 <body>
   <main>
-    <h1>WebNovelCrawler CDP Browser</h1>
-    <p>This is the separate Chrome profile used by WebNovelCrawler. Your regular Chrome windows, tabs, and profile are not shared with it.</p>
-    <div class="port">CDP endpoint: http://127.0.0.1:9222</div>
-
-    <h2>Quick tutorial</h2>
+    <img class="logo" src="extension/icon128.png" width="64" height="64" alt="EpubCrawler">
+    <h1>Bắt đầu tải truyện</h1>
+    <p>Đây là cửa sổ Edge riêng của EpubCrawler. Hãy giữ cửa sổ này mở trong lúc tải.</p>
+    <h2>Lần đầu sử dụng</h2>
+    <p>Mở <code>edge://extensions</code>, bật chế độ nhà phát triển, chọn <strong>Load unpacked</strong> rồi chọn thư mục <code>extension</code> trong dự án. Ghim biểu tượng con vịt lên thanh công cụ.</p>
+    <h2>Tải một bộ truyện</h2>
     <ol>
-      <li>Keep this CDP browser window open and visit the novel’s main/index page here.</li>
-      <li>Complete any login, Cloudflare, or other verification in this window before starting a crawl.</li>
-      <li>Open the WebNovelCrawler extension, then select the matching site configuration.</li>
-      <li>In <strong>Settings</strong>, confirm the CDP URL is <code>http://127.0.0.1:9222</code>. Start with 3 shared CDP tabs.</li>
-      <li>In <strong>Crawl</strong>, choose <strong>Crawl All Chapters</strong> for a novel index page, or <strong>Crawl Current Chapter</strong> for the page currently being read.</li>
-      <li>When the job finishes, use the Retry queue in the extension for any skipped chapters, then download the generated file.</li>
+      <li>Mở trang mục lục trong cửa sổ này. Đăng nhập trang truyện nếu cần.</li>
+      <li>Bấm biểu tượng con vịt → <strong>Bắt đầu tải truyện</strong> → <strong>Lấy địa chỉ tab đang mở</strong>.</li>
+      <li>Dùng AI hoặc chọn bằng chuột trên mục lục trước, sau đó mở một chương để chọn nội dung.</li>
+      <li>Kiểm tra số chương và đọc thử. Nếu nội dung đúng, xác nhận rồi bấm <strong>Tải toàn bộ chương</strong>.</li>
     </ol>
-
-    <p><strong>Tip:</strong> Do not close this CDP browser while a crawl is running. You can use your normal Chrome browser independently.</p>
+    <a class="port" href="http://localhost:5000/dashboard">Mở thư viện và lịch sử tải →</a>
   </main>
 </body>
 </html>

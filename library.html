@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Đọc, nhập và quản lý truyện trong thư viện EpubCrawler.">
+  <title>EpubCrawler — Thư viện truyện</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/library.css">
+  <script src="/library.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Đến nội dung</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/dashboard"><img src="/favicon.png" alt="" width="32" height="32">EpubCrawler</a>
+      <nav aria-label="Tùy chọn">
+        <a class="button" href="/setup">Cài đặt và cập nhật</a>
+        <button id="theme" type="button" aria-pressed="false">Chế độ tối</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">Thư viện truyện</h1>
+        <p>Đọc sách đã lưu và theo dõi các lượt tải từ tiện ích.</p>
+      </div>
+      <form id="import-form" action="/api/books/import" method="post" enctype="multipart/form-data">
+        <input id="import-file" name="file" type="file" accept=".epub,application/epub+zip" hidden>
+        <button id="import-button" class="primary" type="button"><span aria-hidden="true">+</span> Nhập EPUB</button>
+      </form>
+    </section>
+    <p id="import-feedback" class="import-feedback" role="status" hidden></p>
+    <div class="toolbar" role="search" aria-label="Tìm và lọc truyện">
+      <input id="search" type="search" aria-label="Tìm truyện" placeholder="Tìm tên truyện hoặc website">
+      <select id="filter" aria-label="Lọc trạng thái">
+        <option value="">Tất cả trạng thái</option><option value="queued">Đang chờ</option><option value="running">Đang tải</option><option value="done">Hoàn thành</option><option value="interrupted">Bị gián đoạn</option><option value="cancelled">Đã dừng</option><option value="error">Có lỗi</option><option value="sample">Mới đọc thử</option>
+      </select>
+      <button id="refresh" type="button">Cập nhật</button>
+    </div>
+    <p id="feedback" role="status">Đang đọc lịch sử…</p>
+    <div id="jobs" class="jobs"></div>
+    <div class="pagination"><button id="previous" disabled>Trang trước</button><span id="page"></span><button id="next" disabled>Trang sau</button></div>
+  </main>
+</body>
+</html>

@@ -1,310 +1,177 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    [hidden] { display: none !important; }
-    body {
-      width: 100%;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      font-size: 13px;
-      color: #333;
-      background: #f8f9fa;
-    }
-    .header {
-      background: #2563eb;
-      color: white;
-      padding: 12px 16px;
-      font-size: 15px;
-      font-weight: 600;
-    }
-    .section {
-      padding: 12px 16px;
-      border-bottom: 1px solid #e5e7eb;
-    }
-    .section-title {
-      font-weight: 600;
-      margin-bottom: 8px;
-      color: #1f2937;
-    }
-    label {
-      display: block;
-      margin-bottom: 4px;
-      font-size: 12px;
-      color: #6b7280;
-    }
-    input, select, textarea {
-      width: 100%;
-      padding: 6px 8px;
-      border: 1px solid #d1d5db;
-      border-radius: 4px;
-      font-size: 12px;
-      margin-bottom: 8px;
-    }
-    input:focus, select:focus, textarea:focus {
-      outline: none;
-      border-color: #2563eb;
-      box-shadow: 0 0 0 2px rgba(37,99,235,0.2);
-    }
-    .checkbox-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-    .checkbox-row input { width: auto; margin: 0; }
-    .checkbox-row label { margin: 0; font-size: 12px; }
-    .btn {
-      display: inline-block;
-      padding: 8px 16px;
-      border: none;
-      border-radius: 4px;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      width: 100%;
-      text-align: center;
-    }
-    .btn-primary { background: #2563eb; color: white; }
-    .btn-primary:hover { background: #1d4ed8; }
-    .btn-success { background: #16a34a; color: white; }
-    .btn-success:hover { background: #15803d; }
-    .btn-outline {
-      background: white;
-      color: #374151;
-      border: 1px solid #d1d5db;
-    }
-    .btn-outline:hover { background: #f3f4f6; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-row { display: flex; gap: 8px; }
-    .btn-row .btn { flex: 1; }
-    .status {
-      padding: 8px;
-      border-radius: 4px;
-      font-size: 12px;
-      margin-top: 8px;
-      display: none;
-    }
-    .status.show { display: block; }
-    .status.info { background: #dbeafe; color: #1e40af; white-space: pre-wrap; }
-    .status.success { background: #dcfce7; color: #166534; }
-    .status.warning { background: #fef3c7; color: #92400e; white-space: pre-wrap; }
-    .status.error { background: #fee2e2; color: #991b1b; }
-    .tabs {
-      display: flex;
-      border-bottom: 1px solid #e5e7eb;
-    }
-    .tab {
-      flex: 1;
-      padding: 8px;
-      text-align: center;
-      cursor: pointer;
-      font-size: 12px;
-      color: #6b7280;
-      border-bottom: 2px solid transparent;
-    }
-    .tab.active {
-      color: #2563eb;
-      border-bottom-color: #2563eb;
-      font-weight: 500;
-    }
-    .tab-content { display: none; }
-    .tab-content.active { display: block; }
-    .server-status {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 8px 16px;
-      font-size: 11px;
-      color: #6b7280;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #ef4444;
-    }
-    .dot.online { background: #22c55e; }
-    .result-box {
-      background: #f9fafb;
-      border: 1px solid #e5e7eb;
-      border-radius: 4px;
-      padding: 8px;
-      font-size: 11px;
-      max-height: 120px;
-      overflow-y: auto;
-      margin-top: 8px;
-      word-break: break-all;
-      white-space: pre-wrap;
-    }
-    .retry-queue {
-      display: none;
-      margin-top: 8px;
-      max-height: 160px;
-      overflow-y: auto;
-    }
-    .retry-queue.show { display: block; }
-    .retry-item { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0; font-size: 11px; }
-    .retry-item input { width: auto; margin: 2px 0 0; }
-    .retry-actions { display: flex; gap: 6px; margin-top: 8px; }
-    .retry-actions .btn { padding: 6px 8px; }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EpubCrawler — Tải truyện</title>
+  <link rel="stylesheet" href="panel.css">
 </head>
 <body>
-  <div class="header">WebNovelCrawler Helper</div>
-  <div class="server-status">
-    <div class="dot" id="serverDot"></div>
-    <span id="serverStatus">Checking server...</span>
-  </div>
-
-  <div class="tabs">
-    <div class="tab" data-tab="ai">Phân tích AI</div>
-    <div class="tab active" data-tab="config">Config</div>
-    <div class="tab" data-tab="crawl">Crawl</div>
-    <div class="tab" data-tab="settings">Settings</div>
-  </div>
-
-  <div class="tab-content active" id="tab-config">
-    <div class="section">
-      <div class="section-title">Save Site Config</div>
-      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#1e40af;">
-        💡 Use the floating widget on any page to pick elements
-      </div>
-      <label>Site name (domain)</label>
-      <input type="text" id="cfgSite" placeholder="e.g. mongtruyen.com">
-      <label>Display name</label>
-      <input type="text" id="cfgName" placeholder="e.g. Mong Truyen">
-      <label>Chapter list selector</label>
-      <input type="text" id="cfgChapterList" placeholder="e.g. a[href*='chuong=']">
-      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">You can combine separate lists with commas; the picker does this automatically when samples come from different sections.</div>
-      <label>Content selector</label>
-      <input type="text" id="cfgContent" placeholder="e.g. #noi_dung_truyen">
-      <label>Title selector (optional)</label>
-      <input type="text" id="cfgTitle" placeholder="e.g. h1.entry-title">
-      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Use this when the chapter title is outside the content selector. Pick it on a chapter detail page.</div>
-      <label>Exclude selectors (one per line, optional)</label>
-      <textarea id="cfgExclude" rows="3" placeholder="e.g. .sharedaddy&#10;.post-navigation"></textarea>
-      <label>Pagination pattern (optional)</label>
-      <input type="text" id="cfgPagination" placeholder="Automatic when blank; e.g. page={n}">
-      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Only enter the URL pattern for list pages. Do not enter a chapter URL pattern such as <code>book-c{n}</code>.</div>
-      <div class="checkbox-row">
-        <input type="checkbox" id="cfgJs">
-        <label for="cfgJs">Requires JS rendering</label>
-      </div>
-      <div class="btn-row">
-        <button class="btn btn-success" id="btnSaveConfig">Save Config</button>
-        <button class="btn btn-outline" id="btnLoadConfig">Load</button>
-      </div>
-      <button class="btn btn-outline" id="btnPreviewConfig" style="margin-top:8px;">Preflight / Preview Samples</button>
-      <div class="result-box" id="configPreview"></div>
-      <div class="status" id="configStatus"></div>
-    </div>
-  </div>
-
-  <div class="tab-content" id="tab-ai">
-    <div class="section">
-      <details id="aiDomPanel" open>
-        <summary>Phân tích DOM bằng AI</summary>
-        <label for="aiDomRole">Loại trang đang mở</label>
-        <select id="aiDomRole">
-          <option value="list">Trang danh sách chương</option>
-          <option value="chapter">Trang đọc chương</option>
-        </select>
-        <div class="btn-row">
-          <button class="btn btn-outline" id="btnAiPrepare">Tạo bản tóm tắt từ tab hiện tại</button>
+  <header class="header"><img src="icon128.png" alt="" width="54" height="54" style="float:left;margin-right:10px"><h1>EpubCrawler</h1><p>Lưu truyện để đọc ngoại tuyến</p></header>
+  <button class="btn btn-outline" id="btnLibrary">Mở thư viện / lịch sử tải</button>
+  <div class="server-status" role="status"><span class="dot" id="serverDot"></span><span id="serverStatus">Đang kết nối công cụ tải…</span></div>
+  <nav class="tabs" aria-label="Bảng thao tác">
+    <button class="tab active" data-tab="crawl" type="button" aria-pressed="true">Tải truyện</button>
+    <button class="tab" data-tab="ai" type="button" aria-pressed="false">Thiết lập bằng AI</button>
+    <button class="tab" data-tab="config" type="button" aria-pressed="false">Chọn tay (hỗ trợ)</button>
+    <button class="tab" data-tab="settings" type="button" aria-pressed="false">Kết nối</button>
+  </nav>
+  <main>
+    <div class="tab-content active" id="tab-crawl">
+      <p class="intro">Mở trang mục lục của truyện rồi làm theo 4 bước dưới đây.</p>
+      <section class="section" aria-labelledby="storyHeading">
+        <h2 id="storyHeading"><span class="step">1</span> Chọn truyện</h2>
+        <label for="crawlUrl">Địa chỉ trang mục lục</label>
+        <input type="url" id="crawlUrl" placeholder="https://…" aria-describedby="storyHelp">
+        <p class="hint" id="storyHelp">Dùng trang có danh sách các chương, không phải trang đang đọc một chương.</p>
+        <button class="btn btn-outline" id="btnUseStoryTab">Lấy địa chỉ tab đang mở</button>
+        <label for="crawlBookTitle">Tên truyện</label>
+        <input type="text" id="crawlBookTitle" placeholder="Tên hiển thị trong sách; có thể để trống">
+        <label for="crawlAuthor">Tác giả</label>
+        <input id="crawlAuthor" type="text" maxlength="200" placeholder="Có thể để trống">
+        <input id="crawlCover" type="hidden">
+        <div id="coverChoice" hidden>
+          <img id="bookCoverPreview" alt="Ảnh bìa được đề xuất" referrerpolicy="no-referrer" style="display:block;max-width:120px;max-height:170px;margin:10px auto">
+          <button id="removeBookCover" class="btn btn-outline">Bỏ ảnh bìa</button>
         </div>
-        <label for="aiDomPrompt">Xem dữ liệu trước khi gửi</label>
-        <textarea id="aiDomPrompt" rows="5" readonly></textarea>
-        <div class="checkbox-row">
-          <input type="checkbox" id="aiDomAutoCrawl">
-          <label for="aiDomAutoCrawl">Quét danh sách sau khi AI kiểm tra (trang danh sách)</label>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-outline" id="btnAiChatGPT" disabled>Gửi ChatGPT</button>
-          <button class="btn btn-outline" id="btnAiGemini" disabled>Gửi Gemini</button>
-          <button class="btn btn-outline" id="btnAiCopy" disabled>Chép prompt</button>
-        </div>
-        <label for="aiDomReply">Kết quả AI (có thể dán JSON nếu cần)</label>
-        <textarea id="aiDomReply" rows="3"></textarea>
-        <button class="btn btn-outline" id="btnAiApply">Kiểm tra lại selector</button>
-        <div class="status" id="aiDomStatus" aria-live="polite"></div>
-        <details style="margin-top:8px;">
-          <summary>Nhật ký thực thi AI</summary>
-          <textarea id="aiDomLogs" rows="8" readonly aria-label="Nhật ký thực thi AI"></textarea>
+        <p class="hint">Khi phân tích mục lục, AI sẽ điền tên, tác giả và bìa nếu tìm thấy. Bạn có thể chỉnh lại trước khi tải.</p>
+        <label for="crawlFormat">Định dạng sách</label>
+        <select id="crawlFormat"><option value="epub">EPUB — đọc trên điện thoại, máy đọc sách</option><option value="html">HTML — đọc bằng trình duyệt</option><option value="md">Markdown</option><option value="txt">Văn bản (.txt)</option></select>
+      </section>
+      <section class="section" aria-labelledby="listHeading">
+        <h2 id="listHeading"><span class="step">2</span> Kiểm tra danh sách chương</h2>
+        <p class="hint" id="setupSummary" role="status">Đang kiểm tra thiết lập của trang…</p>
+        <button class="btn btn-primary" id="btnSetupAi">Thiết lập bằng AI</button>
+        <details><summary>AI chọn chưa đúng hoặc muốn tự chọn?</summary>
+          <button class="btn btn-outline" data-section="config">Chọn vùng bằng chuột</button>
         </details>
+        <button class="btn btn-primary" id="btnCrawl">Tìm và kiểm tra các chương</button>
+        <div class="status" id="scanFeedback" role="status"></div>
+        <div id="scanReview" hidden>
+          <p id="scanSummary" class="review-summary"></p><p id="scanStop" class="hint"></p>
+          <div id="scanNotices" class="hint" role="status"></div>
+          <details><summary>Xem danh sách chương</summary><ol id="scanChapterList" class="chapter-list"></ol></details>
+          <details><summary>Chi tiết kiểm tra</summary><pre id="scanSamples"></pre></details>
+        </div>
+      </section>
+      <section class="section" aria-labelledby="sampleHeading">
+        <h2 id="sampleHeading"><span class="step">3</span> Đọc thử một chương</h2>
+        <p class="hint">Kiểm tra chữ, ảnh và tiêu đề. Nếu nội dung chưa đúng, nhờ AI thiết lập lại. Có thể chọn bằng chuột để bỏ quảng cáo hoặc phần thừa rồi đọc thử lại.</p>
+        <button class="btn btn-outline" id="btnTestCrawl">Tạo bản đọc thử đầy đủ</button>
+        <button class="btn btn-outline" id="btnReadSample" hidden>Mở lại bản đọc thử</button>
+        <button class="btn btn-outline" data-section="config">Chỉnh nội dung / bỏ phần thừa</button>
+        <p id="sampleStatus" class="hint" role="status">Hãy kiểm tra danh sách ở bước 2 trước.</p>
+        <label class="checkbox-row"><input id="sampleApproved" type="checkbox" disabled><span>Tôi đã xem bản đọc thử và nội dung đúng.</span></label>
+      </section>
+      <section class="section" aria-labelledby="downloadHeading">
+        <h2 id="downloadHeading"><span class="step">4</span> Tải truyện</h2>
+        <p id="downloadHint" class="hint">Kiểm tra danh sách và xác nhận bản đọc thử để bắt đầu tải.</p>
+        <button class="btn btn-primary" id="btnConfirmDownload" disabled>Tải toàn bộ chương</button>
+        <label class="checkbox-row"><input type="checkbox" id="autoSaveConfig"><span>Lưu hoặc cập nhật bộ chọn cho website này sau khi bắt đầu tải</span></label>
+        <p class="hint">Trang mới được ghi nhớ để lần sau bạn không cần chọn lại. Với trang đã lưu, hãy tích ô trên nếu muốn thay đổi cách chọn.</p>
+        <div class="status" id="configSaveStatus" role="status"></div>
+        <div class="status" id="crawlStatus" role="status"></div>
+        <div class="btn-row"><button class="btn btn-outline" id="btnDashboard" disabled>Xem tiến trình / lấy file</button><button class="btn btn-outline" id="btnCancel" disabled>Dừng tải</button></div>
+        <button class="btn btn-outline" id="prepareNext" hidden>Chuẩn bị truyện khác để thêm vào hàng đợi</button>
+        <div class="result-box retry-queue" id="retryQueue"></div>
+      </section>
+      <details class="section"><summary>Tùy chọn nâng cao và tải chương lẻ</summary>
+        <label for="crawlSite">Cấu hình website</label><select id="crawlSite"><option value="">Tự nhận diện theo địa chỉ truyện</option></select>
+        <label for="crawlPages">Giới hạn số trang mục lục (0 = tất cả)</label><input type="number" id="crawlPages" value="0" min="0">
+        <label class="checkbox-row"><input type="checkbox" id="crawlJs"><span>Dùng trình duyệt để đọc nội dung tải bằng JavaScript</span></label>
+        <p class="hint">Chỉ muốn tải một chương? Mở trang chương đó rồi lấy địa chỉ bằng nút dưới. Không cần kiểm tra cả mục lục.</p>
+        <button class="btn btn-outline" id="btnUseChapterTab">Lấy địa chỉ chương đang mở</button>
+        <button class="btn btn-outline" id="btnCurrentChapter">Chỉ tải chương ở địa chỉ trên</button>
       </details>
     </div>
-  </div>
-
-  <div class="tab-content" id="tab-settings">
-    <div class="section">
-      <div class="section-title">CDP Browser Settings</div>
-      <label>CDP URL</label>
-      <input type="text" id="crawlCdpUrl" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
-      <label>Shared CDP tabs (1–5)</label>
-      <input type="number" id="crawlCdpTabs" value="3" min="1" max="5" step="1">
-      <div style="background:#fef3c7;border:1px solid #fbbf24;border-radius:4px;padding:8px;margin-bottom:12px;font-size:11px;color:#92400e;">
-        💡 Start with 3 shared tabs. Increase only if the site stays reliable; more tabs can trigger throttling or failed chapters.
-      </div>
-    </div>
-  </div>
-
-  <div class="tab-content" id="tab-crawl">
-    <div class="section">
-      <div class="section-title">Tải truyện</div>
-      <label>URL trang truyện</label>
-      <input type="text" id="crawlUrl" placeholder="https://...">
-      <button class="btn btn-outline" id="btnUseStoryTab" style="margin-bottom:8px;">Dùng tab đang mở</button>
-      <label>Định dạng xuất</label>
-      <select id="crawlFormat">
-        <option value="epub" selected>EPUB</option>
-        <option value="html">HTML</option>
-        <option value="md">Markdown</option>
-        <option value="txt">Plain text</option>
-      </select>
-      <div class="btn-row">
-        <button class="btn btn-primary" id="btnCrawl">Quét danh sách chương</button>
-        <button class="btn btn-success" id="btnConfirmDownload" disabled hidden>Tải</button>
-      </div>
-      <div class="status" id="crawlStatus" aria-live="polite"></div>
-      <div id="scanReview" hidden style="margin:10px 0;">
-        <p id="scanSummary" style="font-weight:600;"></p>
-        <p id="scanStop" style="margin:4px 0;"></p>
-        <details style="margin:8px 0;">
-          <summary>Xem nội dung mẫu và chi tiết</summary>
-          <pre id="scanSamples" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;"></pre>
+    <div class="tab-content" id="tab-config">
+      <section class="section">
+        <h2>Chọn tay để chỉnh kết quả</h2>
+        <p class="hint">Dùng khi AI chọn chưa đúng hoặc bạn muốn tự chọn. Bấm một nút bên dưới rồi bấm vào phần tương ứng trên trang truyện bên cạnh.</p>
+        <button class="btn btn-outline" data-section="ai">Quay lại thiết lập bằng AI</button>
+        <h3>Trên trang mục lục</h3>
+        <button class="btn btn-outline" data-pick="list">Chọn danh sách chương</button>
+        <p class="hint">Chọn vùng chứa danh sách, sau đó bấm vài chương mẫu. Nếu có ngoại truyện, chọn cả mẫu ngoại truyện trước khi xác nhận.</p>
+        <p class="selection-state" id="pickedListState"></p>
+        <h3>Trên trang đang đọc một chương</h3>
+        <button class="btn btn-outline" data-pick="content">Chọn phần nội dung truyện</button><p class="selection-state" id="pickedContentState"></p>
+        <button class="btn btn-outline" data-pick="title">Chọn tiêu đề chương (nếu cần)</button><p class="selection-state" id="pickedTitleState"></p>
+        <button class="btn btn-outline" data-pick="exclude">Bỏ phần thừa: quảng cáo, chia sẻ…</button><p class="selection-state" id="pickedExcludeState"></p>
+        <p class="hint">Bạn có thể chọn nhiều phần thừa. Trở lại trang mục lục sau khi chọn xong.</p>
+        <div class="status" id="pickStatus" role="status"></div>
+        <button class="btn btn-primary" data-section="crawl">Quay lại các bước tải truyện</button>
+        <button class="btn btn-outline" id="btnSaveConfig">Lưu cách chọn cho website này</button>
+        <div class="status" id="configStatus" role="status"></div>
+        <details><summary>Chỉnh bộ chọn bằng mã (nâng cao)</summary>
+          <label for="cfgSite">Tên miền website</label><input type="text" id="cfgSite" placeholder="homeintree.wordpress.com">
+          <label for="cfgName">Tên hiển thị của website</label><input type="text" id="cfgName">
+          <label for="cfgChapterList">Bộ chọn danh sách chương (CSS)</label><input type="text" id="cfgChapterList">
+          <label for="cfgContent">Bộ chọn nội dung (CSS)</label><input type="text" id="cfgContent">
+          <label for="cfgTitle">Bộ chọn tiêu đề chương (CSS, tùy chọn)</label><input type="text" id="cfgTitle">
+          <label for="cfgExclude">Bộ chọn phần bỏ đi (mỗi dòng một bộ chọn)</label><textarea id="cfgExclude" rows="3"></textarea>
+          <label for="cfgPagination">Mẫu địa chỉ trang mục lục (tùy chọn)</label><input type="text" id="cfgPagination" placeholder="Tự nhận diện khi để trống; ví dụ page={n}">
+          <label class="checkbox-row"><input type="checkbox" id="cfgJs"><span>Website cần JavaScript</span></label>
+          <button class="btn btn-outline" id="btnLoadConfig">Đọc lại cấu hình đã lưu</button>
+          <button class="btn btn-outline" id="btnPreviewConfig">Kiểm tra cấu hình</button><pre class="result-box" id="configPreview"></pre>
         </details>
-      </div>
-      <details style="margin-top:10px;">
-        <summary>Tùy chọn và tải chương lẻ</summary>
-      <label>Site config</label>
-      <select id="crawlSite">
-        <option value="">-- Select site --</option>
-      </select>
-      <label>Book title (optional)</label>
-      <input type="text" id="crawlBookTitle" placeholder="e.g. Nguyệt Minh Thiên Lý">
-      <div style="font-size:11px;color:#6b7280;margin:-3px 0 8px;">Used as the EPUB/HTML title. Leave blank to use the first chapter title.</div>
-      <label>Number of pages (0 = all)</label>
-      <input type="number" id="crawlPages" value="0" min="0" placeholder="0">
-      <div class="checkbox-row">
-        <input type="checkbox" id="crawlJs">
-        <label for="crawlJs">Use browser (JS rendering)</label>
-      </div>
-      <div class="btn-row">
-        <button class="btn btn-outline" id="btnTestCrawl">Test Crawl</button>
-        <button class="btn btn-outline" id="btnCurrentChapter">Crawl Current Chapter</button>
-      </div>
-      </details>
-      <div class="btn-row" style="margin-top:8px;">
-        <button class="btn btn-outline" id="btnDashboard" disabled>Open Crawl Dashboard</button>
-        <button class="btn btn-outline" id="btnCancel" disabled>Cancel Crawl</button>
-      </div>
-      <div class="result-box retry-queue" id="retryQueue"></div>
+      </section>
     </div>
-  </div>
-
-  <script src="popup.js"></script>
-  <script src="ai_dom.js"></script>
+    <div class="tab-content" id="tab-ai"><section class="section">
+      <h2>Thiết lập truyện với AI</h2>
+      <p class="hint" id="aiNextStep">Làm lần lượt các bước dưới đây. Công cụ tự nhận kết quả từ AI, bạn không cần sao chép.</p>
+      <div class="ai-stage">
+        <h3><span class="step">1</span> Kết nối AI</h3>
+        <label for="aiService">Bạn muốn dùng dịch vụ nào?</label>
+        <select id="aiService"><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini</option></select>
+        <button class="btn btn-primary" id="btnAiCheck">Kiểm tra kết nối</button>
+        <button class="btn btn-outline" id="btnAiOpen">Mở AI để đăng nhập</button>
+        <div class="status show info" id="aiServiceStatus" role="status">Kiểm tra kết nối trước khi bắt đầu.</div>
+      </div>
+      <div class="ai-stage">
+        <h3><span class="step">2</span> Tìm danh sách chương</h3>
+        <p class="hint">Mở trang mục lục của truyện ở tab bên cạnh, rồi bấm nút dưới. AI sẽ tìm các liên kết chương.</p>
+        <p class="selection-state" id="aiListState" role="status">Chưa thực hiện.</p>
+        <button class="btn btn-primary" id="btnAiAnalyzeList" disabled>Phân tích mục lục đang mở</button>
+      </div>
+      <div class="ai-stage">
+        <h3><span class="step">3</span> Tìm nội dung một chương</h3>
+        <p class="hint">Sau khi mục lục xong, bấm mở một chương trong truyện. Đợi chữ hiện đầy đủ rồi bấm nút dưới để AI tìm nội dung và tiêu đề.</p>
+        <p class="selection-state" id="aiChapterState" role="status">Cần hoàn thành mục lục trước.</p>
+        <button class="btn btn-primary" id="btnAiAnalyzeChapter" disabled>Phân tích chương đang mở</button>
+      </div>
+      <div class="status" id="aiDomStatus" role="status"></div>
+      <div class="ai-stage">
+        <h3><span class="step">4</span> Kiểm tra kết quả và đọc thử</h3>
+        <p class="hint">Nút này chỉ mở khi đã tìm được cả danh sách và nội dung. Bạn sẽ kiểm tra số chương và đọc thử trước khi tải toàn bộ.</p>
+        <button class="btn btn-primary" id="btnAiContinue" disabled>Tiếp tục kiểm tra và đọc thử</button>
+      </div>
+      <details><summary>Cần chỉnh lại vùng hoặc bỏ quảng cáo?</summary><button class="btn btn-outline" data-section="config">Hỗ trợ: chọn hoặc sửa vùng bằng chuột</button></details>
+      <details id="aiDomPanel"><summary>Nâng cao / thông tin kỹ thuật</summary>
+        <label for="aiDomRole">Loại trang phân tích</label><select id="aiDomRole"><option value="list">Trang mục lục</option><option value="chapter">Trang đang đọc một chương</option></select>
+        <button class="btn btn-outline" id="btnAiPrepare" disabled>Chuẩn bị dữ liệu riêng</button>
+        <label for="aiDomPrompt">Dữ liệu sẽ gửi cho AI</label><textarea id="aiDomPrompt" rows="5" readonly></textarea>
+        <div class="btn-row"><button class="btn btn-outline" id="btnAiChatGPT" disabled>Gửi ChatGPT</button><button class="btn btn-outline" id="btnAiGemini" disabled>Gửi Gemini</button></div>
+        <label class="checkbox-row"><input type="checkbox" id="aiDomAutoCrawl"><span>Tự kiểm tra danh sách sau khi hoàn thành cả hai bước</span></label>
+        <button class="btn btn-outline" id="btnAiCopy" disabled>Chép yêu cầu gửi AI</button>
+        <label for="aiDomReply">Kết quả AI (JSON)</label><textarea id="aiDomReply" rows="3"></textarea><button class="btn btn-outline" id="btnAiApply">Áp dụng và kiểm tra kết quả</button>
+        <label for="aiDomLogs">Nhật ký AI</label><textarea id="aiDomLogs" rows="8" readonly></textarea>
+      </details>
+    </section></div>
+    <div class="tab-content" id="tab-settings"><section class="section">
+      <h2>Kết nối công cụ tải</h2><p class="hint">Công cụ tải chạy trên máy tính của bạn. Nếu báo chưa kết nối, hãy mở ứng dụng backend rồi thử lại.</p>
+      <button class="btn btn-outline" id="btnCheckServer">Kiểm tra kết nối lại</button>
+      <details><summary>Kết nối trình duyệt (nâng cao)</summary>
+        <label for="crawlCdpUrl">Địa chỉ CDP</label><input type="text" id="crawlCdpUrl" value="http://127.0.0.1:9222">
+        <label for="crawlCdpTabs">Số tab tải đồng thời (1–5)</label><input type="number" id="crawlCdpTabs" value="3" min="1" max="5">
+        <p class="hint">Giữ mặc định nếu bạn không cần thay đổi.</p>
+      </details><button class="btn btn-outline" data-section="crawl">Quay lại tải truyện</button>
+    </section></div>
+  </main>
+  <dialog id="sampleDialog" aria-labelledby="sampleTitle">
+    <div class="reader-head"><h2 id="sampleTitle">Bản đọc thử</h2><button class="btn btn-outline" id="closeSample">Đóng</button></div>
+    <p class="hint">Đây là nội dung sau khi tải và loại phần thừa. Đóng cửa sổ rồi xác nhận ở bước 3 nếu đã đúng.</p>
+    <iframe id="sampleFrame" title="Nội dung chương đọc thử" sandbox=""></iframe>
+  </dialog>
+  <script src="popup.js"></script><script src="ai_dom.js"></script>
 </body>
 </html>

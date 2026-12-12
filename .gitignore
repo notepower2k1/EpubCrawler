@@ -1,6 +1,16 @@
 output/*
 logs/*
 checkpoints/*
+history.sqlite3*
+edits/
 .venv
 browser_profile
 cdp_browser_profile
+__pycache__/
+*.py[cod]
+.pytest_cache/
+debug_page.html
+build/
+dist/
+*.spec
+.agent-*

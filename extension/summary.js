@@ -1,4 +1,5 @@
 const pageHost = document.getElementById("pageHost");
+document.getElementById("openLibrary").addEventListener("click", () => chrome.tabs.create({url: "http://localhost:5000/dashboard"}));
 const serverInfo = document.getElementById("serverInfo");
 const jobInfo = document.getElementById("jobInfo");
 let windowId = null;
@@ -11,11 +12,11 @@ chrome.tabs.query({active: true, currentWindow: true}).then(([tab]) => {
 }).catch(() => { pageHost.textContent = "Không đọc được tab hiện tại."; });
 
 fetch("http://localhost:5000/api/health", {signal: AbortSignal.timeout(2500)})
-  .then(response => { serverInfo.textContent = response.ok ? "Server đang chạy." : "Server chưa sẵn sàng."; })
-  .catch(() => { serverInfo.textContent = "Chưa kết nối được server."; });
+  .then(response => { serverInfo.textContent = response.ok ? "Công cụ tải đã sẵn sàng." : "Công cụ tải chưa sẵn sàng."; })
+  .catch(() => { serverInfo.textContent = "Hãy mở backend trên máy rồi thử lại."; });
 
 chrome.storage.local.get("currentJobId").then(({currentJobId}) => {
-  jobInfo.textContent = currentJobId ? "Tác vụ crawl: " + currentJobId : "Chưa có tác vụ crawl đang theo dõi.";
+  jobInfo.textContent = currentJobId ? "Đang theo dõi lượt tải: " + currentJobId : "Chưa có truyện đang tải.";
 });
 
 document.getElementById("openPanel").addEventListener("click", async () => {

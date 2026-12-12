@@ -14,4 +14,6 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest test_content_validation.py
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m unittest test_queue test_draft_update test_library test_book_editor test_editor_api test_content_validation test_text_encoding test_import_api test_updater
+      - run: python test_guided_ui.py

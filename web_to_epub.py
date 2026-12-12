@@ -11,6 +11,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from functools import wraps
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urldefrag, urlunparse
 
@@ -18,11 +19,25 @@ sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, UnicodeDammit
 from ebooklib import epub
 from playwright_stealth import Stealth
 
-BROWSER_PROFILE_DIR = os.path.join(os.path.dirname(__file__), "browser_profile")
+BROWSER_PROFILE_DIR = os.path.join(os.environ.get("WEBTOEPUB_DATA_DIR", os.path.dirname(__file__)), "browser_profile")
+TAB_SLOTS = threading.BoundedSemaphore(5)
+
+
+def single_tab(function):
+    @wraps(function)
+    def limited(*args, **kwargs):
+        with TAB_SLOTS:
+            return function(*args, **kwargs)
+    return limited
+
+
+def browser_options():
+    executable = os.environ.get("EPUBCRAWLER_BROWSER")
+    return {"executable_path": executable} if executable else {}
 INITIAL_CONTENT_MIN_CHARS = 500
 CONTENT_LENGTH_RATIO = 0.25
 CONTENT_WAIT_TIMEOUT_MS = 30_000
@@ -319,6 +334,17 @@ def parse_cookies(cookie_str: str, url: str) -> list[dict]:
     return cookies
 
 
+def decode_http_html(response) -> str:
+    """Keep valid UTF-8 intact; inspect declared charset only when decoding legacy bytes."""
+    try:
+        return response.content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        declared = re.search(r"charset\s*=\s*[\"']?([^\s;\"']+)", response.headers.get("Content-Type", ""), re.I)
+        hints = [declared.group(1)] if declared else []
+        decoded = UnicodeDammit(response.content, known_definite_encodings=hints, is_html=True)
+        return decoded.unicode_markup or ""
+
+
 def fetch_page_html(url: str, delay: float = 0, use_js: bool = False, browser_context=None, headless: bool = True, cdp_url: str = None, cookies: str = "") -> str:
     if use_js:
         if cdp_url:
@@ -338,11 +364,11 @@ def fetch_page_html(url: str, delay: float = 0, use_js: bool = False, browser_co
                 page.close()
                 return html
         else:
-            from patchright.sync_api import sync_playwright
+            from playwright.sync_api import sync_playwright
             os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
             with sync_playwright() as p:
                 context = p.chromium.launch_persistent_context(
-                    BROWSER_PROFILE_DIR,
+                    BROWSER_PROFILE_DIR, **browser_options(),
                     headless=headless,
                     viewport={"width": 1920, "height": 1080},
                 )
@@ -369,14 +395,12 @@ def fetch_page_html(url: str, delay: float = 0, use_js: bool = False, browser_co
             headers["Cookie"] = cookies
         resp = requests.get(url, headers=headers, timeout=30)
         resp.raise_for_status()
-        resp.encoding = resp.apparent_encoding
         if delay > 0:
             print(f"Waiting {delay}s...")
             time.sleep(delay)
             resp = requests.get(url, headers=headers, timeout=30)
             resp.raise_for_status()
-            resp.encoding = resp.apparent_encoding
-        return resp.text
+        return decode_http_html(resp)
 
 
 def normalize_exclude_selectors(exclude_selectors) -> list[str]:
@@ -520,13 +544,13 @@ def embed_images(book, soup: BeautifulSoup, base_url: str, image_cache: dict[str
                 img.decompose()
                 continue
             data, media_type, extension = asset
-            file_name = f"images/img_{len(image_cache) + 1}{extension}"
-            book.add_item(epub.EpubItem(
-                uid=f"image_{len(image_cache) + 1}",
-                file_name=file_name,
-                media_type=media_type,
-                content=data,
-            ))
+            digest = hashlib.sha256(data).hexdigest()
+            file_name = image_cache.get(digest)
+            if not file_name:
+                file_name = f"images/img_{digest[:20]}{extension}"
+                book.add_item(epub.EpubItem(uid=f"image_{digest}", file_name=file_name,
+                                           media_type=media_type, content=data))
+                image_cache[digest] = file_name
             image_cache[image_url] = file_name
         img["src"] = file_name
         for attr in ("srcset", "data-src", "data-original", "data-lazy-src", "data-url", "data-srcset"):
@@ -552,13 +576,32 @@ def write_epub_atomically(output: str, book) -> None:
         ) from exc
 
 
-def create_epub_single(title: str, html_content: str, base_url: str, output: str, exclude_selectors=None):
+def apply_book_info(book, info):
+    info = info or {}
+    book.add_author(info.get("author") or "WebNovelCrawler")
+    url = info.get("cover_url") or ""
+    if not url.startswith(("http://", "https://")):
+        return
+    asset = download_image_asset(url, info.get("source_url") or info.get("url", ""))
+    if asset:
+        data = asset[0]
+        extension = next((ext for prefix, ext in [(b"\x89PNG\r\n\x1a\n","png"),(b"\xff\xd8\xff","jpg"),
+                                                  (b"GIF87a","gif"),(b"GIF89a","gif")] if data.startswith(prefix)), None)
+        if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+            extension = "webp"
+        if extension and len(data) <= 10 * 1024 * 1024:
+            book.set_cover("images/cover." + extension, data)
+            book.guide.append({"type":"cover", "title":"Ảnh bìa", "href":"cover.xhtml"})
+            return True
+    print("Không lấy được bìa hợp lệ, tiếp tục xuất EPUB không bìa.", file=sys.stderr)
+
+
+def create_epub_single(title: str, html_content: str, base_url: str, output: str, exclude_selectors=None, book_info=None):
     html_content = sanitize_content_html(html_content, exclude_selectors)
     book = epub.EpubBook()
     book.set_identifier(str(uuid.uuid4()))
     book.set_title(title)
     book.set_language("en")
-    book.add_author("WebNovelCrawler")
 
     soup = BeautifulSoup(html_content, "lxml")
     embed_images(book, soup, base_url, {})
@@ -567,7 +610,7 @@ def create_epub_single(title: str, html_content: str, base_url: str, output: str
         uid="style",
         file_name="style/default.css",
         media_type="text/css",
-        content=b"body { font-family: serif; line-height: 1.6; } img { max-width: 100%; }",
+        content=b'body { font-family: Arial, "Noto Sans", sans-serif; line-height: 1.8; } img { max-width: 100%; }',
     )
     book.add_item(style)
 
@@ -575,10 +618,11 @@ def create_epub_single(title: str, html_content: str, base_url: str, output: str
     chapter.content = f"<html><head><link rel='stylesheet' href='style/default.css'/></head><body>{str(soup)}</body></html>"
     book.add_item(chapter)
 
+    has_cover = apply_book_info(book, book_info)
     book.toc = [chapter]
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
-    book.spine = ["nav", chapter]
+    book.spine = (["cover"] if has_cover else []) + ["nav", chapter]
 
     write_epub_atomically(output, book)
     print(f"Saved: {output}")
@@ -750,6 +794,7 @@ def scan_browser_pagination(context, start_url, selector, max_pages, report, can
         page.close()
 
 
+@single_tab
 def get_all_pagination_pages(
     base_url: str,
     use_js: bool = False,
@@ -775,7 +820,7 @@ def get_all_pagination_pages(
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+            browser = playwright.chromium.launch(headless=True, **browser_options())
             try:
                 context = browser.new_context(user_agent="Mozilla/5.0")
                 if cookies:
@@ -868,7 +913,7 @@ def get_all_pagination_pages(
             response = requests.get(url, headers=req_headers, timeout=30)
             if response.status_code != 200:
                 return ""
-            html = response.text
+            html = decode_http_html(response)
         elif browser_context:
             page = browser_context.new_page()
             try:
@@ -889,7 +934,7 @@ def get_all_pagination_pages(
             from playwright.sync_api import sync_playwright
 
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=True)
+                browser = playwright.chromium.launch(headless=True, **browser_options())
                 context = browser.new_context()
                 page = context.new_page()
                 try:
@@ -963,7 +1008,7 @@ def get_all_pagination_pages(
                     timeout=30,
                 )
                 response.raise_for_status()
-                fragment = response.text
+                fragment = decode_http_html(response)
             html = f'<div id="result-danh-sach-chuong">{fragment}</div>'
         else:
             html = load_html(new_url)
@@ -1060,18 +1105,17 @@ def extract_chapter_links(html: str, base_url: str, chapter_list_selector: str =
     return result
 
 
-def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], output: str, exclude_selectors=None):
+def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], output: str, exclude_selectors=None, book_info=None):
     book = epub.EpubBook()
     book.set_identifier(str(uuid.uuid4()))
     book.set_title(book_title)
     book.set_language("vi")
-    book.add_author("WebNovelCrawler")
 
     style = epub.EpubItem(
         uid="style",
         file_name="style/default.css",
         media_type="text/css",
-        content=b"body { font-family: serif; line-height: 1.6; } img { max-width: 100%; }",
+        content=b'body { font-family: Arial, "Noto Sans", sans-serif; line-height: 1.8; } img { max-width: 100%; }',
     )
     book.add_item(style)
 
@@ -1086,23 +1130,24 @@ def create_epub_multi(book_title: str, chapters: list[tuple[str, str, str]], out
         book.add_item(ch)
         epub_chapters.append(ch)
 
+    has_cover = apply_book_info(book, book_info)
     book.toc = epub_chapters
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
-    book.spine = ["nav"] + epub_chapters
+    book.spine = (["cover"] if has_cover else []) + ["nav"] + epub_chapters
 
     write_epub_atomically(output, book)
     print(f"Saved: {output} ({len(chapters)} chapters)")
 
 
-def create_output_multi(book_title: str, chapters: list[tuple[str, str, str]], output: str, output_format: str = "epub", exclude_selectors=None):
+def create_output_multi(book_title: str, chapters: list[tuple[str, str, str]], output: str, output_format: str = "epub", exclude_selectors=None, book_info=None):
     """Write a completed crawl in the selected export format."""
     chapters = [
         (title, sanitize_content_html(content, exclude_selectors), url)
         for title, content, url in chapters
     ]
     if output_format == "epub":
-        create_epub_multi(book_title, chapters, output)
+        create_epub_multi(book_title, chapters, output, book_info=book_info)
         return
 
     if output_format == "html":
@@ -1113,7 +1158,7 @@ def create_output_multi(book_title: str, chapters: list[tuple[str, str, str]], o
         document = (
             "<!doctype html><html><head><meta charset='utf-8'>"
             f"<title>{html_lib.escape(book_title)}</title>"
-            "<style>body{font-family:serif;line-height:1.6;max-width:52rem;margin:2rem auto;padding:0 1rem}article{margin:3rem 0}img{max-width:100%}</style>"
+            '<style>body{font-family:Arial,"Noto Sans",sans-serif;line-height:1.8;max-width:52rem;margin:2rem auto;padding:0 1rem}article{margin:3rem 0}img{max-width:100%}</style>'
             f"</head><body><h1>{html_lib.escape(book_title)}</h1>{chapter_html}</body></html>"
         )
     else:
@@ -1305,6 +1350,7 @@ def extract_open_js_chapter(
     return (chapter_output_name(ch_name, title, title_selector), content, ch_url, title), None
 
 
+@single_tab
 def crawl_current_chapter(
     url: str,
     content_selector: str,
@@ -1320,6 +1366,7 @@ def crawl_current_chapter(
     write_output: bool = True,
     cancel_event=None,
     book_title: str = "",
+    book_info=None,
 ):
     """Create a one-chapter export from a chapter URL without discovering chapter links."""
     def verify(result):
@@ -1345,7 +1392,7 @@ def crawl_current_chapter(
         if write_output:
             output_title = str(book_title or "").strip() or title
             if output_format == "epub":
-                create_epub_single(output_title, content, url, output, exclude_selectors)
+                create_epub_single(output_title, content, url, output, exclude_selectors, book_info)
             else:
                 create_output_multi(output_title, [(title, content, url)], output, output_format, exclude_selectors)
         return result
@@ -1366,7 +1413,7 @@ def crawl_current_chapter(
             else:
                 os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
                 context = p.chromium.launch_persistent_context(
-                    BROWSER_PROFILE_DIR,
+                    BROWSER_PROFILE_DIR, **browser_options(),
                     headless=headless,
                     user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     viewport={"width": 1920, "height": 1080},
@@ -1422,7 +1469,7 @@ def crawl_current_chapter(
             if write_output:
                 output_title = str(book_title or "").strip() or title
                 if output_format == "epub":
-                    create_epub_single(output_title, content, url, output, exclude_selectors)
+                    create_epub_single(output_title, content, url, output, exclude_selectors, book_info)
                 else:
                     create_output_multi(output_title, [(title, content, url)], output, output_format, exclude_selectors)
             return result
@@ -1437,6 +1484,7 @@ def crawl_current_chapter(
                 context.close()
 
 
+@single_tab
 def retry_queued_chapters(
     chapters: list[dict],
     content_selector: str,
@@ -1505,7 +1553,7 @@ def retry_queued_chapters(
             else:
                 os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
                 context = p.chromium.launch_persistent_context(
-                    BROWSER_PROFILE_DIR,
+                    BROWSER_PROFILE_DIR, **browser_options(),
                     headless=headless,
                     user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     viewport={"width": 1920, "height": 1080},
@@ -1608,21 +1656,36 @@ async def fetch_cdp_chapter_pool(
     title_selector: str = "",
     exclude_selectors=None,
     cancel_event=None,
+    saved=None,
 ):
     """Fetch chapters concurrently through one CDP connection and a small tab pool."""
     from playwright.async_api import async_playwright
 
-    pool_size = min(max_workers, len(chapters))
+    pool_size = min(5, max_workers, len(chapters))
     queue = asyncio.Queue()
-    for index, chapter in enumerate(chapters):
-        queue.put_nowait((index, *chapter))
-
     reviewed = OrderedChapterResults(chapters, progress_callback, chapter_callback, skipped_callback)
+    for index, chapter in enumerate(chapters):
+        if saved and chapter[0] in saved:
+            reviewed.record(index, saved[chapter[0]])
+        else:
+            queue.put_nowait((index, *chapter))
+    if queue.empty():
+        return reviewed.results, reviewed.skipped
     validated_lengths = []
     async def abort_assets(route):
         await route.abort()
 
     async def worker(context):
+        while not TAB_SLOTS.acquire(blocking=False):
+            if queue.empty() or (cancel_event and cancel_event.is_set()):
+                return
+            await asyncio.sleep(.1)
+        try:
+            await consume(context)
+        finally:
+            TAB_SLOTS.release()
+
+    async def consume(context):
         page = await context.new_page()
         try:
             await Stealth().apply_stealth_async(page)
@@ -1701,23 +1764,38 @@ def crawl_mode(
     cancel_event=None,
     book_title: str = "",
     planned_chapters=None,
+    book_info=None,
+    prepare_plan=None,
+    export_book=None,
 ):
     def report(message: str) -> None:
         if log_callback:
             log_callback(message)
 
     print(f"Crawling from: {index_url}", flush=True)
+    saved = {}
     def discover_chapters(browser_context=None):
+        chapters = scan(browser_context)
+        if prepare_plan:
+            chapters, cached = prepare_plan(chapters)
+            saved.update(cached)
+        return chapters
+
+    def scan(browser_context=None):
         if cancel_event and cancel_event.is_set():
             raise RuntimeError("Crawl cancelled")
         if planned_chapters is not None:
             report(f"Using reviewed chapter list: {len(planned_chapters)} chapters")
             return planned_chapters
+        pagination = {}
         pages = get_all_pagination_pages(
             index_url, use_js=use_js, max_pages=max_pages, browser_context=browser_context,
             chapter_list_selector=chapter_list_selector, cookies=cookies,
             pagination_pattern=pagination_pattern, log_callback=log_callback, cancel_event=cancel_event,
+            pagination_status=pagination,
         )
+        if prepare_plan and pagination.get("reason") == "blocked":
+            raise RuntimeError("Chưa quét hết mục lục. Kiểm tra phân trang trên website rồi bấm Tiếp tục tải.")
         report(f"List pages discovered: {len(pages)}")
         chapters = {}
         for page_url, html in pages:
@@ -1741,7 +1819,7 @@ def crawl_mode(
             else:
                 os.makedirs(BROWSER_PROFILE_DIR, exist_ok=True)
                 context = p.chromium.launch_persistent_context(
-                    BROWSER_PROFILE_DIR,
+                    BROWSER_PROFILE_DIR, **browser_options(),
                     headless=headless,
                     user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                     viewport={"width": 1920, "height": 1080},
@@ -1767,7 +1845,7 @@ def crawl_mode(
                 browser = None
                 results, cdp_skipped = run_async_in_dedicated_thread(
                     lambda: fetch_cdp_chapter_pool(
-                        cdp_url, all_chapters, content_selector, delay, cdp_tabs,
+                        cdp_url, all_chapters, content_selector, delay, cdp_tabs, saved=saved,
                         progress_callback=progress_callback, chapter_callback=chapter_callback,
                         skipped_callback=skipped_callback,
                         title_selector=title_selector,
@@ -1779,23 +1857,32 @@ def crawl_mode(
                 if cancel_event and cancel_event.is_set():
                     raise RuntimeError("Crawl cancelled")
             else:
-                pool_size = min(max_workers, len(all_chapters))
+                pool_size = min(max_workers, cdp_tabs, len(all_chapters), 5)
                 print(f"Fetching with pool of {pool_size} pages...", flush=True)
                 pool = []
-                for _ in range(pool_size):
-                    page = context.new_page()
-                    stealth.apply_stealth_sync(page)
-                    page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
-                    pool.append(page)
-
                 reviewed = OrderedChapterResults(all_chapters, progress_callback, chapter_callback, skipped_callback)
                 try:
+                    for _ in range(pool_size):
+                        if not TAB_SLOTS.acquire(blocking=not pool):
+                            break
+                        try:
+                            page = context.new_page()
+                        except Exception:
+                            TAB_SLOTS.release()
+                            raise
+                        pool.append(page)
+                        stealth.apply_stealth_sync(page)
+                        page.route("**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2,ttf,eot}", lambda route: route.abort())
+                    pool_size = len(pool)
                     for batch_start in range(0, len(all_chapters), pool_size):
                         if cancel_event and cancel_event.is_set():
                             raise RuntimeError("Crawl cancelled")
                         batch = all_chapters[batch_start:batch_start + pool_size]
                         for offset, (page, (ch_url, ch_name)) in enumerate(zip(pool, batch)):
                             index = batch_start + offset
+                            if ch_url in saved:
+                                reviewed.record(index, saved[ch_url])
+                                continue
                             try:
                                 page.goto(ch_url, wait_until="domcontentloaded", timeout=60000)
                                 html_check = page.content()
@@ -1846,9 +1933,11 @@ def crawl_mode(
                             else:
                                 reviewed.record(index, result)
                 finally:
-                    for page in pool:
-                        page.close()
-                context.close()
+                    try:
+                        context.close()
+                    finally:
+                        for _ in pool:
+                            TAB_SLOTS.release()
                 results = reviewed.results
                 skipped_chapters.extend(reviewed.skipped)
             
@@ -1875,6 +1964,9 @@ def crawl_mode(
 
         def submit_next():
             nonlocal next_index
+            while next_index < len(all_chapters) and all_chapters[next_index][0] in saved:
+                reviewed.record(next_index, saved[all_chapters[next_index][0]])
+                next_index += 1
             if next_index >= len(all_chapters):
                 return
             i, (ch_url, ch_name) = next_index, all_chapters[next_index]
@@ -1939,7 +2031,8 @@ def crawl_mode(
 
     skipped_chapters.sort(key=lambda chapter: chapter.get("index", -1))
     output = output or f"{book_title.replace(' ', '_')[:50]}.epub"
-    create_output_multi(book_title, chapters_data, output, output_format, exclude_selectors)
+    if not export_book or not export_book(chapters_data):
+        create_output_multi(book_title, chapters_data, output, output_format, exclude_selectors, book_info)
     return skipped_chapters
 
 

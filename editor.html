@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/favicon.png" type="image/png"><title>Chỉnh sửa EPUB — EpubCrawler</title>
+  <link rel="stylesheet" href="/editor-static/editor.css">
+  <script src="/editor-static/editor.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Đến nội dung chỉnh sửa</a>
+  <header class="app-header">
+    <div class="header-inner">
+      <div><a id="originalLink" href="/dashboard">← Lượt tải gốc</a><h1 id="bookHeading">Chỉnh sửa EPUB</h1><p id="bookSummary">Đang mở sách…</p></div>
+      <div class="header-actions">
+        <span id="saveStatus" role="status" aria-live="polite">Đang tải…</span>
+        <div class="toolbar">
+          <button id="undoButton" disabled>Hoàn tác</button>
+          <button id="redoButton" disabled>Làm lại</button>
+          <button id="saveButton" disabled>Lưu thay đổi</button>
+          <button id="exportButton" class="primary" disabled>Xuất EPUB mới</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <div id="feedback" class="notice" role="status" aria-live="polite">Đang tải thông tin sách…</div>
+    <div id="warningsPanel" class="notice warning" role="status" hidden><strong>Có nội dung cần kiểm tra</strong><ul id="warningsList"></ul><p>Ảnh chưa nhập được có dòng nhắc trong chương. Hãy thay ảnh hoặc xóa dòng nhắc trước khi xuất EPUB mới. Bản gốc vẫn được giữ lại.</p></div>
+    <div id="errorPanel" class="notice error" role="alert" hidden>
+      <p id="errorMessage"></p>
+      <div class="toolbar"><button id="retryButton">Thử lại</button><button id="downloadDraftButton" hidden>Tải bản sửa chưa lưu</button><button id="reloadButton" hidden>Tải lại bản trên máy chủ…</button></div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Chỉnh sửa sách">
+      <button id="tabMetadata" role="tab" aria-controls="metadataPanel" aria-selected="true">Thông tin sách</button>
+      <button id="tabChapters" role="tab" aria-controls="chaptersPanel" aria-selected="false" tabindex="-1">Nội dung chương</button>
+      <button id="tabCleaner" role="tab" aria-controls="cleanerPanel" aria-selected="false" tabindex="-1">Dọn chữ lặp</button>
+    </nav>
+
+    <section id="metadataPanel" role="tabpanel" aria-labelledby="tabMetadata" class="panel">
+      <h2>Thông tin sách</h2>
+      <div class="metadata-layout">
+        <form id="metadataForm" class="fields" aria-label="Thông tin sách">
+          <label for="bookTitle">Tên sách</label><input id="bookTitle" name="title" disabled>
+          <label for="bookAuthor">Tác giả</label><input id="bookAuthor" name="author" disabled>
+          <label for="bookTranslator">Người dịch</label><input id="bookTranslator" name="translator" disabled>
+          <label for="bookLanguage">Ngôn ngữ</label><select id="bookLanguage" name="language" disabled><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option><option value="zh">Tiếng Trung</option><option value="ja">Tiếng Nhật</option><option value="ko">Tiếng Hàn</option><option value="fr">Tiếng Pháp</option></select>
+          <label for="bookDescription">Giới thiệu</label><textarea id="bookDescription" name="description" rows="7" disabled></textarea>
+          <p class="help">Thay đổi được tự lưu sau khi bạn ngừng nhập. Bạn cũng có thể bấm “Lưu thay đổi”.</p>
+        </form>
+        <div class="cover-section">
+          <h3>Ảnh bìa</h3>
+          <div class="cover-wrap"><img id="coverImage" alt="Bìa sách" hidden><p id="coverEmpty">Chưa có ảnh bìa</p></div>
+          <label for="coverFile">Chọn ảnh bìa</label><input id="coverFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled>
+          <p class="help">PNG, JPEG, GIF hoặc WebP, tối đa 10 MB. Giữ toàn ảnh hoặc cắt giữa theo tỉ lệ 2:3.</p>
+          <button id="removeCoverButton" disabled>Gỡ ảnh bìa</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="chaptersPanel" role="tabpanel" aria-labelledby="tabChapters" hidden>
+      <div class="chapter-layout">
+        <aside class="panel chapter-sidebar" aria-label="Danh sách chương">
+          <div class="section-heading"><h2>Mục lục</h2><button id="addChapterButton" disabled>Thêm chương</button></div>
+          <label for="chapterSearch">Tìm chương</label><input id="chapterSearch" type="search" placeholder="Nhập tên chương" disabled>
+          <p class="help">Ô chọn cạnh chương dùng để chọn phạm vi dọn chữ, không loại chương khỏi sách.</p>
+          <div class="toolbar"><button id="selectPageButton" disabled>Chọn trang này</button><button id="clearSelectionButton" disabled>Bỏ chọn</button></div>
+          <p id="selectionCount" class="help">Đã chọn 0 chương để dọn chữ.</p>
+          <p id="listStatus" role="status">Đang tải mục lục…</p>
+          <ul id="chapterList" class="chapter-list"></ul>
+          <div class="pagination"><button id="previousPage" aria-label="Trang chương trước" disabled>Trước</button><span id="pageInfo">Trang 1</span><button id="nextPage" aria-label="Trang chương sau" disabled>Sau</button></div>
+        </aside>
+        <div class="panel chapter-workspace">
+          <div id="chapterEmpty" class="empty">Chọn một chương trong mục lục để sửa nội dung.</div>
+          <div id="chapterEditor" hidden>
+            <div class="section-heading"><h2>Sửa chương</h2><div class="toolbar"><button id="moveUpButton" disabled>Đưa lên</button><button id="moveDownButton" disabled>Đưa xuống</button></div></div>
+            <label for="chapterTitle">Tên chương</label><input id="chapterTitle" disabled>
+            <div class="chapter-options"><label class="check"><input id="chapterIncluded" type="checkbox" disabled> Đưa chương này vào EPUB</label><span id="chapterInfo" class="help"></span></div>
+            <div class="toolbar format-toolbar" role="toolbar" aria-label="Định dạng nội dung">
+              <button id="boldButton" data-command="bold" aria-label="Chữ đậm" disabled><strong>Đậm</strong></button>
+              <button id="italicButton" data-command="italic" aria-label="Chữ nghiêng" disabled><em>Nghiêng</em></button>
+              <button id="paragraphButton" data-command="p" disabled>Đoạn văn</button>
+              <button id="headingButton" data-command="h2" disabled>Tiêu đề</button>
+              <button id="insertImageButton" disabled>Chèn ảnh</button>
+              <button id="previewChapterButton" disabled>Xem trước</button>
+            </div>
+            <input id="chapterImageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+            <iframe id="editorFrame" title="Soạn nội dung chương" sandbox="allow-same-origin"></iframe>
+            <div id="imageTools" class="image-tools" hidden><span>Ảnh đang chọn</span><button id="deleteImageButton" disabled>Xóa ảnh</button><button id="replaceImageButton" disabled>Thay ảnh</button><button id="imageAsCoverButton" disabled>Dùng làm bìa</button></div>
+            <div class="editor-footer"><p class="help">Dán văn bản sẽ giữ ngắt đoạn và bỏ định dạng nguồn. Liên kết trong nội dung không mở khi đang sửa.</p><button id="cleanSelectionButton" disabled>Xóa đoạn này trong nhiều chương</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="cleanerPanel" class="panel" role="tabpanel" aria-labelledby="tabCleaner" hidden>
+      <h2>Dọn chữ lặp</h2>
+      <p>Tìm một đoạn chữ giống nhau để xóa hoặc thay thế trong nhiều chương. Xem kết quả trước khi áp dụng.</p>
+      <form id="cleanerForm">
+        <div class="two-columns"><div><label for="findText">Chữ cần tìm</label><textarea id="findText" rows="4" disabled></textarea></div><div><label for="replaceText">Thay bằng</label><textarea id="replaceText" rows="4" placeholder="Để trống nếu muốn xóa" disabled></textarea></div></div>
+        <div class="two-columns cleaner-options">
+          <div><label for="replaceMode">Cách tìm</label><select id="replaceMode" disabled><option value="line">Cả dòng trùng khớp (an toàn hơn)</option><option value="text">Đoạn chữ ở bất kỳ vị trí nào</option></select></div>
+          <div><label for="replaceScope">Áp dụng cho</label><select id="replaceScope" disabled><option value="current">Chương đang mở</option><option value="selected">Các chương đã chọn</option><option value="all">Tất cả chương</option></select></div>
+        </div>
+        <label class="check"><input id="caseSensitive" type="checkbox" disabled> Phân biệt chữ hoa, chữ thường</label>
+        <p id="scopeSummary" class="help"></p>
+        <p class="help">Tìm đúng chữ bạn nhập, không dùng biểu thức đặc biệt. Với “Cả dòng”, chỉ dòng trùng khớp mới được thay đổi.</p>
+        <div class="toolbar"><button id="previewReplaceButton" class="primary" type="submit" disabled>Xem trước kết quả</button><button id="applyReplaceButton" type="button" disabled>Áp dụng thay đổi…</button></div>
+      </form>
+      <div id="replaceResults" class="replace-results" aria-live="polite" hidden><h3 id="replaceSummary"></h3><p class="help">Mẫu trước và sau do máy chủ trả về. Chỉ áp dụng khi bạn đã kiểm tra kết quả.</p><div id="replaceSamples"></div></div>
+    </section>
+  </main>
+
+  <dialog id="previewDialog"><div class="dialog-head"><h2 id="previewTitle">Xem trước chương</h2><button id="closePreviewButton">Đóng</button></div><iframe id="previewFrame" title="Xem trước nội dung đã làm sạch" sandbox=""></iframe></dialog>
+  <dialog id="coverDialog" aria-labelledby="coverDialogTitle"><div class="dialog-head"><h2 id="coverDialogTitle">Chọn cách dùng ảnh bìa</h2><button id="cancelCoverButton">Hủy</button></div><div class="dialog-body"><canvas id="coverCanvas" aria-label="Xem trước ảnh bìa"></canvas><label for="coverMode">Khung ảnh</label><select id="coverMode"><option value="full">Giữ toàn bộ ảnh</option><option value="crop">Cắt giữa theo tỉ lệ 2:3</option></select><p id="cropHint" class="help">Giữ toàn bộ ảnh gốc.</p><button id="confirmCoverButton" class="primary">Dùng ảnh này</button></div></dialog>
+  <dialog id="addChapterDialog" aria-labelledby="addChapterTitle"><form id="addChapterForm" class="dialog-body"><h2 id="addChapterTitle">Thêm chương</h2><label for="newChapterTitle">Tên chương mới</label><input id="newChapterTitle" required maxlength="1000"><p class="help">Chương mới được đặt sau chương đang mở, hoặc ở cuối sách khi chưa chọn chương.</p><div class="toolbar"><button id="confirmAddChapterButton" class="primary" type="submit">Thêm chương</button><button id="cancelAddChapterButton" type="button">Hủy</button></div></form></dialog>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle"><div class="dialog-body"><h2 id="confirmTitle">Xác nhận</h2><p id="confirmMessage"></p><div class="toolbar"><button id="confirmActionButton" class="primary">Xác nhận</button><button id="cancelActionButton">Hủy</button></div></div></dialog>
+  <noscript><p class="notice error">Cần bật JavaScript trong trình duyệt để chỉnh sửa EPUB.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.png">
+<title>Thiết lập EpubCrawler</title>
+<style>
+:root{font:16px/1.6 system-ui,sans-serif;background:#f4f6fa;color:#17243b}
+main{max-width:710px;margin:4vh auto;padding:18px}
+header{display:flex;align-items:center;gap:12px}header a{margin-left:auto}
+section{background:white;border:1px solid #d8e0e9;border-radius:14px;padding:12px 24px;margin:18px 0}
+a{color:#1d4ed8}button{font:inherit;color:white;background:#1d4ed8;border:0;padding:9px 14px;border-radius:8px;cursor:pointer}
+button:disabled{opacity:.6}code{overflow-wrap:anywhere}li{margin:12px 0}h1{font-size:26px}h2{font-size:20px}
+.dark{color-scheme:dark;background:#111827;color:#eef2ff}.dark section{background:#1e293b;border-color:#364358}.dark a{color:#a5c8ff}
+</style>
+<main>
+<header><img src="/favicon.png" width="44" height="44" alt=""><strong>EpubCrawler {{ version }}</strong><a href="/dashboard">Thư viện →</a></header>
+<h1>Thiết lập trên máy tính</h1>
+<section><h2>Kết nối trình duyệt</h2>
+<p>{{ browser }}</p>
+<ol><li>Trong cửa sổ tải truyện, vào <code>edge://extensions</code> hoặc <code>chrome://extensions</code>.</li>
+<li>Bật <b>Chế độ nhà phát triển</b>, chọn <b>Load unpacked</b> rồi dán đường dẫn sau.<br><code id="path">{{ extension }}</code></li></ol>
+<button id="copy">Sao chép đường dẫn</button>
+<p>Ghim biểu tượng con vịt, mở mục lục truyện rồi chọn <b>Bắt đầu tải truyện</b>. Nếu tiện ích đã cài, chỉ cần bấm tải lại sau khi nâng cấp.</p>
+</section>
+<section><h2>Dữ liệu của bạn</h2><p>Sách, bản nháp và lịch sử nằm ở <code>{{ data }}</code>. Để chuyển máy, hãy thoát ứng dụng trước khi sao lưu thư mục này.</p></section>
+<section><h2>Cập nhật ứng dụng</h2>
+<label><input type="checkbox" id="auto" {% if auto %}checked{% endif %}> Tự kiểm tra phiên bản trên GitHub khi khởi động</label>
+<p id="status" role="status">{{ status }}</p>
+<button id="check">Kiểm tra ngay</button>
+<a hidden id="release" target="_blank" rel="noopener">Xem phiên bản mới</a>
+<button hidden id="download">Tải bộ cài đã xác minh</button>
+</section>
+</main>
+<script>
+if(localStorage.epubTheme==='dark')document.documentElement.className='dark';
+const $=id=>document.getElementById(id);
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('path').textContent);$('copy').textContent='Đã sao chép'}catch{$('copy').textContent='Hãy chọn đường dẫn và sao chép thủ công'}};
+$('auto').onchange=async()=>{const r=await fetch('/api/update/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({auto:$('auto').checked})});if(!r.ok)$('auto').checked=!$('auto').checked};
+$('check').onclick=async()=>{
+ $('check').disabled=true;$('status').textContent='Đang kiểm tra…';
+ try{
+ const r=await fetch('/api/update/check',{method:'POST'});const d=await r.json();
+ $('status').textContent=!d.version?'Chưa nhận được thông tin phát hành.':d.available?'Đã có bản '+d.version:'Bạn đang dùng phiên bản mới nhất.';
+ $('release').hidden=!d.available;if(d.available)$('release').href=d.url;
+ $('download').hidden=!d.can_install;
+ }catch{$('status').textContent='Không kết nối được dịch vụ cập nhật.'}finally{$('check').disabled=false}
+};
+$('download').onclick=async()=>{
+ $('download').disabled=true;$('status').textContent='Đang tải và xác minh bộ cài…';
+ try{const r=await fetch('/api/update/download',{method:'POST'});const d=await r.json();$('status').textContent=d.path?'Thoát ứng dụng rồi mở bộ cài tại '+d.path:d.error}
+ catch{$('status').textContent='Chưa tải được bộ cài.'}finally{$('download').disabled=false}
+};
+</script></html>

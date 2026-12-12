@@ -16,12 +16,12 @@ if not exist "%VENV_PYTHON%" (
 cd /d "%PROJECT_DIR%"
 
 echo ========================================
-echo   WebNovelCrawler - Starting
+echo   EpubCrawler - Starting
 echo ========================================
 echo.
 
 REM Start backend with the project's virtual environment. -u keeps log lines visible immediately.
-start "WebNovelCrawler Server" /min /d "%PROJECT_DIR%" "%VENV_PYTHON%" -u "%PROJECT_DIR%server.py"
+start "EpubCrawler Server" /min /d "%PROJECT_DIR%" "%VENV_PYTHON%" -u "%PROJECT_DIR%server.py"
 echo [OK] Backend started with project venv on http://localhost:5000
 echo.
 
@@ -44,8 +44,8 @@ curl.exe --silent --fail http://127.0.0.1:%CDP_PORT%/json/version >nul 2>&1
 if not errorlevel 1 goto cdp_ready
 
 REM Do not kill or reuse the user's normal Edge profile.
-echo Starting separate WebNovelCrawler CDP Edge window (port %CDP_PORT%)...
-start "WebNovelCrawler CDP Edge" "%EDGE_EXE%" --remote-debugging-address=127.0.0.1 --remote-debugging-port=%CDP_PORT% --user-data-dir="%CDP_PROFILE%" --new-window "%~dp0cdp_browser_home.html"
+echo Starting separate EpubCrawler CDP Edge window (port %CDP_PORT%)...
+start "EpubCrawler CDP Edge" "%EDGE_EXE%" --remote-debugging-address=127.0.0.1 --remote-debugging-port=%CDP_PORT% --user-data-dir="%CDP_PROFILE%" --new-window "%~dp0cdp_browser_home.html"
 timeout /t 3 /nobreak >nul
 
 curl.exe --silent --fail http://127.0.0.1:%CDP_PORT%/json/version >nul 2>&1
@@ -64,9 +64,9 @@ echo ========================================
 echo   Ready!
 echo ========================================
 echo.
-echo 1. Open target website in Edge (solve Cloudflare if needed)
-echo 2. In extension, enter CDP URL: http://127.0.0.1:9222
-echo 3. Click Start Crawl
+echo 1. Open the story index in the dedicated Edge window.
+echo 2. Open EpubCrawler and check a sample chapter.
+echo 3. Library: http://localhost:5000/dashboard
 echo.
 echo Press any key to close this window...
 pause >nul

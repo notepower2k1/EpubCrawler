@@ -1,0 +1,107 @@
+:root {
+  color-scheme: light;
+  --page: #f5f6f8;
+  --surface: #fff;
+  --text: #1f2937;
+  --chapter-text: #252a33;
+  --muted: #526071;
+  --border: #dce2ea;
+  --control-border: #b6c0cd;
+  --link: #1d4ed8;
+  --focus: #2563eb;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #131820;
+  --surface: #1e2632;
+  --text: #e8edf5;
+  --chapter-text: #e8edf5;
+  --muted: #b4c0d1;
+  --border: #394658;
+  --control-border: #66748a;
+  --link: #9dc0ff;
+  --focus: #9dc0ff;
+}
+
+* { box-sizing: border-box; }
+.reader {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+.reader > header {
+  padding: 16px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.reader > header h1 {
+  font-size: 20px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+a { color: var(--link); }
+.toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+button, select {
+  font: inherit;
+  min-height: 44px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+select { flex: 1; min-width: 180px; max-width: 100%; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+#frame {
+  display: block;
+  width: min(100%, 1000px);
+  margin: auto;
+  height: calc(100vh - 210px);
+  min-height: 320px;
+  background: var(--surface);
+  border: 0;
+}
+#status, #exportStatus { margin: 8px 24px; color: var(--muted); }
+#exportStatus:empty { margin: 0; }
+.chapter {
+  color: var(--chapter-text);
+  background: var(--surface);
+  font: 18px/1.85 Arial, "Noto Sans", sans-serif;
+}
+.chapter > body {
+  max-width: 48rem;
+  margin: 32px auto;
+  padding: 0 20px;
+}
+.chapter > body, #printBook { overflow-wrap: anywhere; }
+.chapter img, #printBook img { max-width: 100%; height: auto; }
+.chapter pre, #printBook pre { white-space: pre-wrap; }
+#printBook { display: none; }
+
+@media print {
+  @page { margin: 16mm; }
+  .reader[data-print-book] {
+    color-scheme: light;
+    background: white;
+    color: black;
+  }
+  .reader[data-print-book] > :not(#printBook) { display: none; }
+  .reader[data-print-book] > #printBook {
+    display: block;
+    font: 11pt/1.55 Arial, "Noto Sans", sans-serif;
+  }
+  #printBook section + section { break-before: page; }
+  #printBook h1, #printBook h2, #printBook h3 { break-after: avoid; }
+  #printBook img { max-height: 235mm; object-fit: contain; break-inside: avoid; }
+  #printBook table { border-collapse: collapse; }
+  #printBook td, #printBook th { border: 1px solid #777; padding: 2pt 4pt; }
+}
