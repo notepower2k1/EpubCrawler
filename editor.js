@@ -48,7 +48,7 @@
     state.revision = data.revision;
     $('bookHeading').textContent = data.metadata?.title || 'Chỉnh sửa EPUB';
     document.title = ($('bookHeading').textContent) + ' — Chỉnh sửa EPUB';
-    $('bookSummary').textContent = (data.included_count ?? 0) + ' / ' + (data.chapter_count ?? 0) + ' chương được đưa vào EPUB. Xuất sách sẽ tạo một lượt mới, giữ lại bản gốc.';
+    $('bookSummary').textContent = (data.included_count ?? 0) + ' / ' + (data.chapter_count ?? 0) + ' chương được đưa vào EPUB. Sau khi lưu, Đọc EPUB, Đọc chương và tải file sẽ dùng bản đã sửa. Xuất EPUB mới tạo thêm một phiên bản trong lịch sử.';
     $('warningsList').replaceChildren();
     const warnings = Array.isArray(data.warnings) ? data.warnings : [];
     for (const warning of warnings) { const item = document.createElement('li'); item.textContent = String(warning); $('warningsList').append(item); }

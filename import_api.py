@@ -16,6 +16,9 @@ from xml.parsers import expat
 from flask import abort, jsonify, request, send_file
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
+from book_editor import EditorError
+from book_sync import draft_cover
+
 
 MIB = 1024 * 1024
 MAX_UPLOAD = 50 * MIB
@@ -222,7 +225,21 @@ def register_import(app, state):
     @app.get("/api/crawl/<job_id>/cover")
     def book_cover(job_id):
         job = state["jobs"].get(job_id)
-        if not job or job.get("format") != "epub":
+        if not job:
+            abort(404)
+        try:
+            has_draft, cover = draft_cover(state, job_id)
+        except (OSError, EditorError):
+            abort(404)
+        if has_draft:
+            if cover is None:
+                abort(404)
+            data, media = cover
+            response = send_file(BytesIO(data), mimetype=media, max_age=0)
+            response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
+        if job.get("format") != "epub":
             abort(404)
         path = Path(job.get("output") or "")
         try:

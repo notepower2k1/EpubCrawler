@@ -21,7 +21,7 @@ function link(text,url,primary=false){const a=document.createElement('a');a.clas
 async function refresh(){
  const token=++requestId;
  try{
-  const response=await fetch('/api/books?'+new URLSearchParams({q:$('search').value,status:$('filter').value,page}));
+  const response=await fetch('/api/books?'+new URLSearchParams({q:$('search').value,status:$('filter').value,page}),{cache:'no-store'});
   if(!response.ok)throw new Error('Không tải được lịch sử.');
   const data=await response.json();if(token!==requestId)return;
   $('feedback').textContent=data.total ? data.total + ' truyện trong thư viện.' : ($('search').value || $('filter').value) ? 'Không tìm thấy truyện phù hợp.' : 'Thư viện chưa có truyện. Hãy nhập EPUB hoặc tải truyện bằng tiện ích.';
@@ -46,13 +46,15 @@ async function refresh(){
     :book.output_job_id?'Đã có file sách':'Chưa có chương đã lưu';
    const row=document.createElement('div');row.className='row';row.append(state,counts);if(book.status==='queued'&&Number.isInteger(book.queue_position)){const pos=document.createElement('span');pos.className='state';pos.textContent='Vị trí trong hàng đợi: '+book.queue_position;row.append(pos)}
    const actions=document.createElement('div');actions.className='row';
+   const draftError = book.draft_error || '';
+   const editTarget = book.draft_job_id || (book.completed > 0 ? book.job_id : book.epub_job_id);
    if(active)actions.append(link('Xem tiến trình','/dashboard/'+encodeURIComponent(book.job_id),true));
    if(book.status==='queued')actions.append(actionButton(book.job_id,'cancel','Hủy lượt chờ'));
    if(book.can_resume)actions.append(actionButton(book.job_id,'resume','Tiếp tục tải'));
    if(book.can_update)actions.append(actionButton(book.job_id,'update','Cập nhật chương mới'));
-   if(book.epub_job_id)actions.append(link('Đọc EPUB','/reader/'+encodeURIComponent(book.epub_job_id),!active));
-   if(book.output_job_id)actions.append(link('Tải file '+(book.output_format||'').toUpperCase(),'/api/download/'+encodeURIComponent(book.output_job_id),!active&&!book.epub_job_id));
-   if(!active&&(book.completed>0||book.epub_job_id))actions.append(link('Chỉnh sửa sách','/editor/'+encodeURIComponent(book.completed>0?book.job_id:book.epub_job_id)));
+   if(book.epub_job_id&&!draftError)actions.append(link('Đọc EPUB','/reader/'+encodeURIComponent(book.epub_job_id),!active));
+   if(book.output_job_id&&!draftError)actions.append(link('Tải file '+(book.output_format||'').toUpperCase(),'/api/download/'+encodeURIComponent(book.output_job_id),!active&&!book.epub_job_id));
+   if(!active&&(book.completed>0||book.epub_job_id||book.has_draft))actions.append(link('Chỉnh sửa sách','/editor/'+encodeURIComponent(editTarget),Boolean(draftError)));
    if(!active&&!book.output_job_id)actions.append(link(book.test_only?'Xem bản đọc thử':'Xem chương đã lưu','/dashboard/'+encodeURIComponent(book.job_id),true));
    if (!active && book.output_job_id) {
     actions.append(link('Kiểm tra chất lượng', '/dashboard/' + encodeURIComponent(book.job_id)));
@@ -73,7 +75,9 @@ async function refresh(){
    body.append(name, meta, row);
    if(active){const progress=document.createElement('progress');progress.max=Math.max(1,book.total||1);progress.value=book.progress||0;progress.setAttribute('aria-label','Tiến trình '+book.title);body.append(progress)}
    body.append(actions);
-   if(book.output_job_id&&book.output_job_id!==book.job_id){
+   if (draftError) {
+    const note=document.createElement('div');note.className='meta';note.style.color='var(--error)';note.textContent='EPUB chưa được xuất lại từ bản chỉnh sửa: '+draftError+' Mở Chỉnh sửa sách để sửa.';body.append(note);
+   } else if(book.output_job_id&&book.output_job_id!==book.job_id){
     const note=document.createElement('div');note.className='meta';note.textContent='Bạn vẫn có thể đọc hoặc tải file đã xuất ở lần trước.';body.append(note);
    }
    body.append(history);fragment.append(card);
@@ -105,7 +109,7 @@ function makeCover(book) {
   image.decoding = 'async';
   image.addEventListener('load', () => { image.classList.add('loaded'); }, { once: true });
   image.addEventListener('error', () => { image.remove(); }, { once: true });
-  image.src = '/api/crawl/' + encodeURIComponent(book.epub_job_id) + '/cover';
+  image.src = '/api/crawl/' + encodeURIComponent(book.epub_job_id) + '/cover' + (book.cover_version ? '?v=' + encodeURIComponent(book.cover_version) : '');
   cover.append(image);
  }
  return cover;
@@ -160,4 +164,5 @@ importForm.addEventListener('submit', async event => {
  }
 });
 
+window.addEventListener('focus', () => refresh());
 refresh();setInterval(()=>{if(!document.hidden)refresh()},4000);

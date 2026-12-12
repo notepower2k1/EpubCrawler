@@ -11,11 +11,12 @@
     let eventSource = null;
     let pollTimer = null;
     let refreshPending = false;
+    let chapterDraftError = '';
 
     const $ = id => document.getElementById(id);
     const escapeText = value => String(value ?? '');
-    const fetchJson = async (url, options) => {
-      const response = await fetch(url, options);
+    const fetchJson = async (url, options = {}) => {
+      const response = await fetch(url, {cache: 'no-store', ...options});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       return data;
@@ -78,7 +79,8 @@
 
     function renderQuality() {
       $('logButton').hidden = !!job.imported;
-      const total = job.imported || job.source_job_id ? chapters.length : Number(job?.total || chapters.length || 0);
+      const fileBacked = Boolean(job.imported || job.source_job_id || job.has_draft);
+      const total = fileBacked ? chapters.length : Number(job?.total || chapters.length || 0);
       const existing = new Set(chapters.map(item => Number(item.index)));
       let gaps = 0;
       for (let i = 0; i < total; i += 1) if (!existing.has(i)) gaps += 1;
@@ -91,7 +93,7 @@
         ['Chương trùng lặp', duplicates, 'Trùng liên kết hoặc nội dung trong EPUB', 'duplicates'],
         ['Thiếu / tải lỗi', failed, 'Chương bị bỏ qua hoặc tải lỗi', 'missing'],
       ];
-      if (job.imported || job.source_job_id) {
+      if (fileBacked) {
         items.push(['Thiếu ảnh', chapters.filter(item => item.flags?.includes('missing-image')).length,
           'Chương có ảnh không được nhúng trong sách', 'images']);
       }
@@ -189,13 +191,22 @@
       const total = job.total || chapters.length || 0;
       const progress = Math.min(total, job.progress || 0);
       const percent = total ? Math.round(progress * 100 / total) : 0;
-      $('jobLabel').textContent = `${job.config?.book_title || "Truyện đang tải"} · ${job.config?.site || ""}`;
+      const draftError = job.draft_error || chapterDraftError;
+      const format = job.reading_format || job.format;
+      const title = job.draft_title?.trim() || job.config?.book_title || "Truyện đang tải";
+      const done = !draftError && (job.has_output ?? (job.status === 'done' && !job.test_only));
+      $('jobLabel').textContent = `${title} · ${job.config?.site || ""}`;
       $('statusLine').textContent = ({queued: 'Đang chờ đến lượt · Vị trí ' + job.queue_position, running: 'Đang tải', cancelling: 'Đang dừng…', cancelled: 'Đã dừng', interrupted: 'Bị gián đoạn — chương đã lưu vẫn đọc và xuất được', exporting: 'Đang xuất sách…', done: job.test_only ? 'Bản đọc thử đã sẵn sàng' : 'Hoàn tất — bấm Tải file về máy'})[job.status] || job.status || 'Chưa rõ trạng thái';
       $('progressBar').style.width = `${percent}%`;
       $('progressText').textContent = `${progress} / ${total} (${percent}%)`;
       $('currentChapter').textContent = job.current ? `Đang xử lý: ${job.current}` : '';
       if (job.reused != null && job.operation !== 'download') {
         $('statusLine').textContent += ' · Dùng lại ' + job.reused + ' chương · Cần tải ' + job.to_fetch;
+      }
+      if (draftError) {
+        $('statusLine').textContent = 'EPUB chưa được xuất lại từ bản chỉnh sửa: ' + draftError;
+      } else if (job.has_draft && done) {
+        $('statusLine').textContent += ' · Đang dùng bản chỉnh sửa mới nhất';
       }
       $('totalStat').textContent = String(total);
       $('savedStat').textContent = String(job.completed || chapters.filter(item => item.status === 'success').length);
@@ -204,18 +215,19 @@
       $('imageStat').textContent = String(chapters.filter(item => (item.image_count || 0) > 0).length);
       $('configText').textContent = JSON.stringify(job.config || {}, null, 2);
       $('logButton').href = `${API}/crawl/${jobId}/log`;
-      const done = job.has_output ?? (job.status === 'done' && !job.test_only);
       $('downloadButton').href = `${API}/download/${jobId}`;
       $('downloadButton').classList.toggle('disabled', !done);
-      $('readEpubButton').hidden = !done || job.format !== 'epub';
+      $('readEpubButton').hidden = !done || format !== 'epub';
       $('readEpubButton').href = '/reader/' + encodeURIComponent(jobId);
       $('editBookButton').href = '/editor/' + encodeURIComponent(jobId);
       $('editBookButton').hidden = ['queued', 'running', 'cancelling', 'exporting'].includes(job.status)
-        || !(chapters.some(item => item.status === 'success') || (done && job.format === 'epub'));
-      $('emptyText').textContent = job.source_job_id && done
-        ? 'Bản chỉnh sửa đã xuất xong. Bấm Đọc EPUB để xem nội dung sách.'
-        : 'Chưa lưu được chương nào. Nội dung sẽ xuất hiện ngay khi mỗi chương tải xong.';
-      $('exportButton').hidden = job.imported || job.source_job_id || job.merged_draft || !chapters.some(item => item.status === 'success')
+        || !(job.has_draft || chapters.some(item => item.status === 'success') || (done && format === 'epub'));
+      $('emptyText').textContent = draftError
+        ? 'Chưa tạo được EPUB từ bản chỉnh sửa: ' + draftError + ' Hãy mở Chỉnh sửa sách để sửa rồi đọc lại.'
+        : (job.source_job_id && done
+          ? 'Bản chỉnh sửa đã xuất xong. Bấm Đọc EPUB để xem nội dung sách.'
+          : 'Chưa lưu được chương nào. Nội dung sẽ xuất hiện ngay khi mỗi chương tải xong.');
+      $('exportButton').hidden = job.imported || job.source_job_id || job.merged_draft || job.has_draft || !chapters.some(item => item.status === 'success')
         || ['queued', 'running', 'cancelling', 'exporting'].includes(job.status);
       const cancellable = ['queued','running','cancelling'].includes(job.status);
       $('resumeButton').hidden=!job.can_resume; $('updateButton').hidden=!job.can_update;
@@ -258,6 +270,8 @@
           fetchJson(`${API}/crawl/${jobId}/chapters` + after),
         ]);
         job = status;
+        chapterDraftError = checkpointData.draft_error || '';
+        if ((status.draft_error || chapterDraftError) && $('previewDialog').open) closePreview();
         if (!['queued','running','cancelling','exporting'].includes(job.status)) {
           eventSource?.close();
           eventSource = null;
@@ -374,4 +388,5 @@
     }
 
     applyTheme(localStorage.getItem('epubTheme') || 'light');
+    window.addEventListener('focus', () => refresh());
     refresh();

@@ -387,13 +387,19 @@ async function applyPanelRoute(route) {
     $("crawlJs").checked = false;
     await autoLoadConfig(url.hostname);
   }
+  const existingUrl = $("crawlUrl").value.trim();
+  let existingHost = "";
+  try { existingHost = existingUrl ? new URL(existingUrl).hostname : ""; } catch {}
+  const shouldUpdateUrl = Boolean(route.updateUrl) || !existingUrl || existingHost !== url.hostname;
   if (route.section === "crawl" || route.section === "ai") {
-    const storyUrl = new URL(url);
-    if (!route.currentChapter && ["mongtruyen.com", "www.mongtruyen.com"].includes(storyUrl.hostname)) {
-      storyUrl.searchParams.delete("chuong");
+    if (shouldUpdateUrl) {
+      const storyUrl = new URL(url);
+      if (!route.currentChapter && ["mongtruyen.com", "www.mongtruyen.com"].includes(storyUrl.hostname)) {
+        storyUrl.searchParams.delete("chuong");
+      }
+      setStoryAddress(storyUrl.href);
+      $("crawlSite").value = "";
     }
-    setStoryAddress(storyUrl.href);
-    $("crawlSite").value = "";
   }
   if (route.section === "ai") {
     $("aiDomPanel").open = false;
@@ -883,7 +889,7 @@ async function downloadReviewedChapters() {
 async function useStoryTab() {
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (!tab?.url || !/^https?:/.test(tab.url)) throw new Error("Hãy mở trang danh sách chương trước.");
-  await applyPanelRoute({section: "crawl", tabId: tab.id});
+  await applyPanelRoute({section: "crawl", tabId: tab.id, updateUrl: true});
 }
 
 $("btnUseStoryTab").addEventListener("click", async () => {
@@ -899,7 +905,7 @@ $("btnUseChapterTab").addEventListener("click", async () => {
     const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
     if (!tab?.id || !/^https?:/.test(tab.url || "")) throw new Error("Hãy mở trang đang đọc một chương trước.");
     clearReviewedPlan();
-    await applyPanelRoute({section: "crawl", tabId: tab.id, currentChapter: true});
+    await applyPanelRoute({section: "crawl", tabId: tab.id, currentChapter: true, updateUrl: true});
     await saveState();
     showStatus($("crawlStatus"), "Đã lấy địa chỉ chương. Bấm “Chỉ tải chương ở địa chỉ trên” để tải chương này.", "info");
   } catch (error) {

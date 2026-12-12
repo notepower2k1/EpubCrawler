@@ -48,13 +48,15 @@ Bạn cần Microsoft Edge và [Python](https://www.python.org/downloads/windows
 
 - Trên mục lục, bấm **Chọn danh sách chương**, chọn vùng bao quanh tất cả các cột rồi bấm vài chương mẫu. Chọn thêm mẫu ngoại truyện nếu có.
 - Trong một chương, bấm **Chọn phần nội dung truyện** rồi chọn vùng chữ. Chọn riêng tiêu đề nếu nó nằm bên ngoài. Dùng **Bỏ phần thừa** cho từng vùng quảng cáo, nút chia sẻ hoặc nội dung thừa.
-- Quay lại mục lục, chọn **Quay lại các bước tải truyện** → **Tìm và kiểm tra các chương**. Đọc thử lại sau mỗi lần sửa.
+- Chọn **Quay lại các bước tải truyện** → **Tìm và kiểm tra các chương** (không cần quay lại trang mục lục nếu địa chỉ mục lục đã được lưu sẵn; chỉ bấm **Lấy địa chỉ tab đang mở** khi muốn đổi sang truyện khác). Đọc thử lại sau mỗi lần sửa.
 
 ### Chỉ tải một chương
 
 Sau khi thiết lập vùng nội dung, mở chương cần tải. Trong **Tải truyện → Tùy chọn nâng cao và tải chương lẻ**, chọn **Lấy địa chỉ chương đang mở** rồi **Chỉ tải chương ở địa chỉ trên**.
 
 ## Đọc và sửa sách
+
+Sau khi lưu bản chỉnh sửa, các nút **Đọc EPUB**, **Đọc chương** và **Tải file** dùng nội dung đã sửa. EPUB được tạo lại khi cần theo phiên bản đã lưu. Quay lại tab đọc để nhận bản cập nhật. **Xuất EPUB mới** vẫn tạo thêm một phiên bản trong lịch sử.
 
 - **Nhập EPUB** lưu một bản sao vào thư viện. Giới hạn mỗi tệp là 50 MiB, tối đa 200 MiB sau giải nén và 5.000 mục. Sách mã hóa, cấu trúc hỏng hoặc chứa khai báo XML không được hỗ trợ có thể bị từ chối.
 - **Kiểm tra chất lượng** hiển thị chương ngắn, liên kết hoặc nội dung trùng và các mục cần xem lại. Với sách nhập, báo cáo còn kiểm tra ảnh bị thiếu. Đây là gợi ý để bạn xem lại, các chương ngắn không tự bị xóa.

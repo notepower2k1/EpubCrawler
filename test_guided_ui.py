@@ -335,6 +335,9 @@ def main():
             beginner.locator("#btnAiAnalyzeChapter").click()
             expect(beginner.locator("#aiChapterState")).to_contain_text("Đã kiểm tra", timeout=12000)
             expect(beginner.locator("#btnAiContinue")).to_be_enabled()
+            beginner.evaluate("applyPanelRoute({section: 'ai', tabId: 1})")
+            expect(beginner.locator("#crawlUrl")).to_have_value("https://story.test/book/")
+            expect(beginner.locator("#btnAiContinue")).to_be_enabled()
             assert beginner.evaluate("aiActive") is False
             assert beginner.evaluate("removedTabs") == [9, 9], "Validated chapter analysis must close its AI tab"
             expect(beginner.locator("#aiDomPrompt")).not_to_be_visible()

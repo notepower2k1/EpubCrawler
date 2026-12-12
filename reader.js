@@ -16,6 +16,18 @@ let size = 18;
 let token = 0;
 let bookmark = {};
 let theme = 'light';
+let bookRevision = null;
+let initialized = false;
+
+window.addEventListener('focus', async () => {
+  if (!initialized) return;
+  try {
+    const data = await fetchEpub('', 'Chưa cập nhật được sách.');
+    if (data.revision && data.revision !== bookRevision) location.reload();
+  } catch (error) {
+    showUnavailable(error.message);
+  }
+});
 
 try {
   bookmark = JSON.parse(localStorage.getItem(key) || '{}') || {};
@@ -42,10 +54,28 @@ function save(y = 0) {
 }
 
 async function fetchEpub(path, fallback) {
-  const response = await fetch(api + path);
+  const response = await fetch(api + path, {cache: 'no-store'});
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || fallback);
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || fallback);
+    error.status = response.status;
+    throw error;
+  }
   return data;
+}
+
+function showUnavailable(message) {
+  bookRevision = null;
+  chapters = [];
+  const frame = document.createElement('iframe');
+  frame.id = 'frame';
+  frame.title = 'Nội dung EPUB';
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  $('frame').replaceWith(frame);
+  $('previous').disabled = $('next').disabled = $('chapters').disabled = true;
+  $('exportTxt').disabled = $('exportPdf').disabled = true;
+  $('title').textContent = 'EPUB chưa sẵn sàng';
+  $('status').textContent = message;
 }
 
 function fetchChapter(chapterIndex) {
@@ -91,7 +121,10 @@ async function read(target, restore = 0) {
     $('frame').replaceWith(frame);
     $('status').textContent = 'Mục ' + (index + 1) + ' / ' + chapters.length + ' · ' + data.title;
   } catch (error) {
-    if (request === token) $('status').textContent = error.message;
+    if (request === token) {
+      if (error.status === 400 || error.status === 404) showUnavailable(error.message);
+      else $('status').textContent = error.message;
+    }
   }
 }
 
@@ -242,6 +275,7 @@ applyTheme();
 (async () => {
   try {
     const data = await fetchEpub('', 'Không mở được EPUB.');
+    bookRevision = data.revision;
     chapters = data.chapters;
     if (!chapters.length) throw new Error('EPUB chưa có mục để đọc.');
     bookTitle = data.title || 'Sách EPUB';
@@ -256,7 +290,8 @@ applyTheme();
     $('chapters').disabled = $('exportTxt').disabled = $('exportPdf').disabled = false;
     await read(Math.trunc(Number(bookmark.index) || 0), Math.max(0, Number(bookmark.y) || 0));
   } catch (error) {
-    $('status').textContent = error.message;
-    $('title').textContent = 'Chưa mở được EPUB';
+    showUnavailable(error.message);
+  } finally {
+    initialized = true;
   }
 })();

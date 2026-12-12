@@ -2,6 +2,7 @@
 import base64
 import importlib
 import os
+import re
 import tempfile
 import threading
 import time
@@ -172,6 +173,156 @@ class EditorApiTests(unittest.TestCase):
         exported = self.client.post(other + "/export", json={"revision": response.json["revision"]})
         self.assertEqual(exported.status_code, 202)
         self.wait_export(exported.json["job_id"])
+
+    def test_saved_draft_syncs_all_readers_and_download(self):
+        original = (self.server.CHECKPOINT_DIR / "source" / "000000.html").read_bytes()
+        state = self.get()
+        self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": f"<p>{TEXT}</p><p>Đã làm sạch</p>"}, "put")
+        base = "/api/crawl/source"
+        index = self.client.get(base + "/epub").json
+        position = next(row["index"] for row in index["chapters"] if row["title"] == "Chương 1")
+        content = self.client.get(base + "/epub/chapters/" + str(position)).json["content_html"]
+        self.assertIn("Đã làm sạch", content)
+        self.assertNotIn("Mộng", content)
+        rows = self.client.get(base + "/chapters").json["items"]
+        row = next(item for item in rows if item["name"] == "Chương 1")
+        preview = self.client.get(base + "/chapters/" + str(row["index"])).json["content_html"]
+        self.assertEqual(preview, content)
+        with self.client.get("/api/download/source") as response:
+            self.assertEqual(response.status_code, 200)
+            from zipfile import ZipFile
+            from io import BytesIO
+            with ZipFile(BytesIO(response.data)) as archive:
+                self.assertIn("Đã làm sạch".encode(), b"".join(archive.read(n) for n in archive.namelist()))
+        state = self.get()
+        self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Chỉnh lần hai</p>"}, "put")
+        self.assertIn("Chỉnh lần hai", self.client.get(base + "/epub/chapters/" + str(position)).json["content_html"])
+        self.assertEqual(original, (self.server.CHECKPOINT_DIR / "source" / "000000.html").read_bytes())
+
+    def test_unedited_draft_leaves_checkpoints_and_exports_untouched(self):
+        from book_sync import saved_draft
+
+        self.get()
+        self.assertIsNone(saved_draft(vars(self.server), "source"))
+        chapters = self.client.get("/api/crawl/source/chapters")
+        self.assertEqual(chapters.status_code, 200)
+        self.assertEqual(chapters.json["items"][0]["url"], "https://story.test/book/0")
+        self.assertEqual(list(self.server.OUTPUT_DIR.glob(".draft-source-*.epub")), [])
+        status = self.client.get("/api/crawl/source")
+        self.assertEqual(status.status_code, 200)
+        self.assertFalse(status.json["has_draft"])
+        self.assertFalse(status.json["has_output"])
+        self.assertIsNone(status.json["draft_error"])
+
+    def test_saved_draft_syncs_cover_title_and_cleans_old_files(self):
+        book = epub.EpubBook()
+        book.set_identifier("source")
+        book.set_title("Truyện gốc")
+        book.set_language("vi")
+        book.set_cover("cover.png", PNG)
+        ch = epub.EpubHtml(title="Chương 1", file_name="ch0.xhtml", lang="vi")
+        ch.content = "<p>Bản cũ trên đĩa</p>"
+        book.add_item(ch)
+        book.toc = [ch]
+        book.add_item(epub.EpubNav())
+        book.add_item(epub.EpubNcx())
+        book.spine = ["nav", ch]
+        epub.write_epub(str(self.server.OUTPUT_DIR / "source.epub"), book)
+
+        state = self.get()
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Bản nháp lần 1</p>"}, "put")
+        self.assertEqual(self.client.get("/api/crawl/source/epub").status_code, 200)
+        draft_files = list(self.server.OUTPUT_DIR.glob(".draft-source-*.epub"))
+        self.assertEqual([p.name for p in draft_files], [f".draft-source-{state['revision']}.epub"])
+
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Bản nháp lần 2</p>"}, "put")
+        self.assertEqual(self.client.get("/api/crawl/source/epub").status_code, 200)
+        draft_files = list(self.server.OUTPUT_DIR.glob(".draft-source-*.epub"))
+        self.assertEqual([p.name for p in draft_files], [f".draft-source-{state['revision']}.epub"])
+
+        asset = self.client.post(self.base + "/assets", data={"file": (BytesIO(PNG), "new-cover.png")})
+        self.assertEqual(asset.status_code, 200, asset.json)
+        asset = asset.json
+        state = self.mutate("/metadata", {"revision": state["revision"],
+            "metadata": {"title": "Tên mới từ nháp", "cover": asset["id"]}}, "put")
+
+        status = self.client.get("/api/crawl/source").json
+        self.assertTrue(status["has_output"])
+        self.assertTrue(status["has_draft"])
+        self.assertEqual(status["draft_title"], "Tên mới từ nháp")
+        self.assertIsNone(status["draft_error"])
+
+        with self.client.get("/api/crawl/source/cover") as cover_resp:
+            self.assertEqual(cover_resp.status_code, 200)
+            self.assertEqual(cover_resp.data, PNG)
+
+        library = self.client.get("/api/books").json
+        self.assertEqual(library["items"][0]["title"], "Tên mới từ nháp")
+        self.assertEqual(library["items"][0]["epub_job_id"], "source")
+        self.assertIsNone(library["items"][0]["draft_error"])
+        self.assertTrue(library["items"][0]["cover_version"])
+
+        state = self.mutate("/metadata", {"revision": state["revision"], "metadata": {"cover": None}}, "put")
+        self.assertEqual(self.client.get("/api/crawl/source/cover").status_code, 404)
+        self.assertEqual(self.client.post("/api/crawl/source/export").status_code, 409)
+
+    def test_exported_job_uses_own_epub_until_source_edited_again(self):
+        state = self.get()
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Nội dung xuất bản</p>"}, "put")
+        exported = self.mutate("/export", {"revision": state["revision"]})
+        export1 = exported["job_id"]
+        self.wait_export(export1)
+
+        index = self.client.get(f"/api/crawl/{export1}/epub")
+        self.assertEqual(index.status_code, 200)
+        self.assertEqual(index.json["revision"], f"{export1}.epub")
+        self.assertFalse((self.server.OUTPUT_DIR / ".draft-source-1.epub").exists())
+        self.assertEqual(list(self.server.OUTPUT_DIR.glob(".draft-source-*.epub")), [])
+
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Nội dung sau khi xuất</p>"}, "put")
+        updated_index = self.client.get(f"/api/crawl/{export1}/epub")
+        self.assertEqual(updated_index.status_code, 200)
+        self.assertEqual(updated_index.json["revision"], ".draft-source-2.epub")
+        pos = next(row["index"] for row in updated_index.json["chapters"] if row["title"] == "Chương 1")
+        chapter_data = self.client.get(f"/api/crawl/{export1}/epub/chapters/{pos}").json
+        self.assertIn("Nội dung sau khi xuất", chapter_data["content_html"])
+
+    def test_unexportable_draft_blocks_stale_readers_and_reports_error(self):
+        self.fixture_epub("source", [("Chương 1", "<p>Bản cũ trên đĩa</p>")])
+        state = self.get()
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Bản đã sửa hợp lệ</p>"}, "put")
+        self.mutate("/chapters", {"revision": state["revision"], "title": "Chương rỗng", "content_html": "<p></p>"})
+
+        epub_resp = self.client.get("/api/crawl/source/epub")
+        self.assertEqual(epub_resp.status_code, 400)
+        self.assertNotIn("Bản cũ", epub_resp.get_data(as_text=True))
+        self.assertEqual(self.client.get("/api/crawl/source/epub/chapters/0").status_code, 400)
+        self.assertEqual(self.client.get("/api/crawl/source/chapters/0").status_code, 400)
+        with self.client.get("/api/download/source") as dl_resp:
+            self.assertEqual(dl_resp.status_code, 400)
+            self.assertNotIn("Bản cũ", dl_resp.get_data(as_text=True))
+
+        status = self.client.get("/api/crawl/source")
+        self.assertEqual(status.status_code, 200)
+        self.assertFalse(status.json["has_output"])
+        self.assertTrue(status.json["has_draft"])
+        self.assertTrue(status.json["draft_error"])
+
+        chapters = self.client.get("/api/crawl/source/chapters")
+        self.assertEqual(chapters.status_code, 200)
+        self.assertEqual(chapters.json["items"], [])
+        self.assertTrue(chapters.json["draft_error"])
+
+        books = self.client.get("/api/books")
+        self.assertEqual(books.status_code, 200)
+        self.assertTrue(books.json["items"][0]["draft_error"])
 
     def test_edit_persistence_conflict_undo_and_original_untouched(self):
         original = (self.server.CHECKPOINT_DIR / "source" / "000000.html").read_bytes()
@@ -413,6 +564,77 @@ class EditorApiTests(unittest.TestCase):
                 expect(second.locator("#bookTitle")).to_have_value("Bản đang nhập ở cửa sổ thứ hai")
                 expect(second.locator("#exportButton")).to_be_disabled()
                 self.assertEqual(self.get()["metadata"]["title"], "Đã lưu ở cửa sổ đầu")
+                browser.close()
+        finally:
+            http.shutdown()
+            http.server_close()
+
+    def test_saved_draft_reader_dashboard_library_sync_and_invalid_state(self):
+        self.fixture_epub("source", [("Chương 1", "<p>Bản cũ trên đĩa</p>")])
+        state = self.get()
+        state = self.mutate("/chapters/c000000", {"revision": state["revision"],
+            "content_html": "<p>Nội dung bản mới</p>"}, "put")
+
+        http = make_server("127.0.0.1", 0, self.server.app, threaded=True)
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                errors = []
+                origin = f"http://127.0.0.1:{http.server_port}"
+
+                reader_page = browser.new_page(viewport={"width": 1440, "height": 900})
+                reader_page.on("pageerror", lambda error: errors.append(str(error)))
+                reader_page.goto(origin + "/reader/source")
+                ch1_option = reader_page.locator("#chapters option", has_text="Chương 1")
+                expect(ch1_option).to_be_attached()
+                reader_page.locator("#chapters").select_option(ch1_option.get_attribute("value"))
+                expect(reader_page.frame_locator("#frame").locator("body")).to_contain_text("Nội dung bản mới")
+
+                added = self.mutate("/chapters", {"revision": state["revision"], "title": "Chương rỗng", "content_html": "<p></p>"})
+                reader_page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(reader_page.locator("#title")).to_have_text("EPUB chưa sẵn sàng")
+                expect(reader_page.locator("#exportTxt")).to_be_disabled()
+                expect(reader_page.locator("#next")).to_be_disabled()
+                expect(reader_page.locator("#status")).to_contain_text("Chương rỗng")
+                frame_text = reader_page.frame_locator("#frame").locator("body").inner_text()
+                self.assertNotIn("Nội dung bản mới", frame_text)
+                self.assertNotIn("Bản cũ trên đĩa", frame_text)
+
+                dash_page = browser.new_page(viewport={"width": 1440, "height": 900})
+                dash_page.on("pageerror", lambda error: errors.append(str(error)))
+                dash_page.goto(origin + "/dashboard/source")
+                expect(dash_page.locator("#readEpubButton")).to_be_hidden()
+                expect(dash_page.locator("#downloadButton")).to_have_class(re.compile(r"\bdisabled\b"))
+                expect(dash_page.locator("#editBookButton")).to_be_visible()
+                expect(dash_page.locator("#statusLine")).to_contain_text("EPUB chưa được xuất lại từ bản chỉnh sửa")
+                dash_page.set_viewport_size({"width": 390, "height": 844})
+                self.assertTrue(dash_page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+                lib_page = browser.new_page(viewport={"width": 1440, "height": 900})
+                lib_page.on("pageerror", lambda error: errors.append(str(error)))
+                lib_page.goto(origin + "/dashboard")
+                expect(lib_page.locator(".job")).to_have_count(1)
+                expect(lib_page.get_by_role("link", name="Đọc EPUB", exact=True)).to_have_count(0)
+                expect(lib_page.get_by_role("link", name="Chỉnh sửa sách", exact=True)).to_be_visible()
+                expect(lib_page.locator(".job")).to_contain_text("EPUB chưa được xuất lại từ bản chỉnh sửa")
+                lib_page.set_viewport_size({"width": 390, "height": 844})
+                self.assertTrue(lib_page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+                self.mutate("/chapters/" + added["chapter_id"], {"revision": added["revision"],
+                    "content_html": "<p>Đã bổ sung nội dung chương mới</p>"}, "put")
+
+                reader_page.evaluate("window.dispatchEvent(new Event('focus'))")
+                expect(reader_page.frame_locator("#frame").locator("body")).to_contain_text("Nội dung bản mới")
+                expect(reader_page.locator("#chapters")).to_contain_text("Chương rỗng")
+                new_value = reader_page.locator("#chapters option", has_text="Chương rỗng").get_attribute("value")
+                reader_page.locator("#chapters").select_option(new_value)
+                expect(reader_page.frame_locator("#frame").locator("body")).to_contain_text("Đã bổ sung nội dung chương mới")
+                reader_page.set_viewport_size({"width": 390, "height": 844})
+                self.assertTrue(reader_page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+                self.assertEqual(errors, [])
                 browser.close()
         finally:
             http.shutdown()

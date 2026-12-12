@@ -50,6 +50,8 @@ from job_store import JobStore
 from book_library import group_books, story_key
 from epub_reader import spine as epub_spine, chapter_html as epub_chapter, image_asset, epub_quality
 from editor_api import register_editor
+from book_editor import EditorError
+from book_sync import saved_draft, reading_path, draft_info
 from import_api import register_import
 from setup_api import register_setup
 
@@ -1080,7 +1082,21 @@ def crawl_status(job_id):
 
 
 def job_view(job_id):
-    return {**jobs[job_id], **actions(job_id), "has_output": Path(jobs[job_id]["output"]).is_file()}
+    draft = draft_info(globals(), job_id)
+    has_draft = draft is not None
+    draft_error = draft["error"] if draft else None
+    file_exists = Path(jobs[job_id]["output"]).is_file()
+    has_output = (not draft_error) and (file_exists or has_draft)
+    return {
+        **jobs[job_id],
+        **actions(job_id),
+        "has_output": has_output,
+        "has_draft": has_draft,
+        "draft_revision": draft["revision"] if draft else None,
+        "draft_title": draft["title"] if draft else None,
+        "draft_error": draft_error,
+        "reading_format": "epub" if has_draft else jobs[job_id].get("format"),
+    }
 
 
 @app.get("/api/crawl/<job_id>/events")
@@ -1163,7 +1179,10 @@ def crawl_chapters(job_id):
     if job_id not in jobs and not (CHECKPOINT_DIR / job_id).is_dir():
         return jsonify({"error": "Job not found"}), 404
     if is_file_book(job_id):
-        items = epub_quality(output_path(job_id))
+        try:
+            items = epub_quality(reading_output(job_id))
+        except EditorError as exc:
+            return jsonify({"total": 0, "items": [], "draft_error": str(exc)})
     elif jobs.get(job_id, {}).get("status") == "running" and jobs[job_id].get("operation"):
         after = request.args.get("after", default=-1, type=int)
         items = history.chapters(job_id, after)
@@ -1181,7 +1200,11 @@ def crawl_chapters(job_id):
 
 def is_file_book(job_id):
     job = jobs.get(job_id, {})
-    return job.get("status") == "done" and (job.get("source_job_id") or job.get("imported"))
+    return bool(saved_draft(globals(), job_id)) or job.get("status") == "done" and (job.get("source_job_id") or job.get("imported"))
+
+
+def reading_output(job_id):
+    return reading_path(globals(), job_id, lambda: output_path(job_id))
 
 
 @app.route("/api/crawl/<job_id>/chapters/<int:index>", methods=["GET"])
@@ -1189,7 +1212,7 @@ def crawl_chapter_checkpoint(job_id, index):
     if Path(job_id).name != job_id or index < 0:
         return jsonify({"error": "Invalid checkpoint"}), 400
     if is_file_book(job_id):
-        path = output_path(job_id)
+        path = reading_output(job_id)
         rows = epub_quality(path)
         if index >= len(rows):
             abort(404)
@@ -1259,14 +1282,16 @@ def list_jobs():
         return jsonify({"error": "Trang không hợp lệ"}), 400
     items = []
     for job_id, job in list(jobs.items()):
-        title = job.get("config", {}).get("book_title") or f"Lượt tải {job_id}"
+        draft = draft_info(globals(), job_id)
+        title = (draft["title"] if draft and draft["title"].strip() else None) or job.get("config", {}).get("book_title") or f"Lượt tải {job_id}"
         if search not in (title + " " + job_id + " " + job.get("config", {}).get("site", "")).casefold():
             continue
         if status and (("error" if job["status"].startswith("error") else job["status"]) != status):
             continue
+        has_output = (not draft["error"]) if draft else Path(job["output"]).is_file()
         items.append({key: job.get(key) for key in (
             "status", "created_at", "updated_at", "total", "progress", "completed", "skipped", "test_only", "format"
-        )} | {"id": job_id, "title": title, "has_output": Path(job["output"]).is_file()})
+        )} | {"id": job_id, "title": title, "has_output": has_output})
     items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     return jsonify({"total": len(items), "items": items[page * 50:(page + 1) * 50]})
 
@@ -1280,7 +1305,7 @@ def list_books():
     search = request.args.get("q", "").casefold()
     status = request.args.get("status", "")
     books = []
-    for book in group_books(jobs):
+    for book in group_books(jobs, draft_status=lambda jid: draft_info(globals(), jid)):
         if search not in (book["title"] + " " + book["site"] + " " + book["source_url"]).casefold():
             continue
         category = "sample" if book["test_only"] else "error" if (book["status"] or "").startswith("error") else book["status"]
@@ -1295,7 +1320,7 @@ def list_books():
 def export_saved_chapters(job_id):
     if job_id not in jobs:
         abort(404)
-    if jobs[job_id].get("merged_draft"):
+    if jobs[job_id].get("merged_draft") or saved_draft(globals(), job_id):
         return jsonify(error="Mở Chỉnh sửa sách để xuất lại EPUB có các thay đổi của bạn."), 409
     if any(job.get("status") in {"queued", "running", "cancelling", "exporting"} for job in jobs.values()):
         return jsonify({"error": "Hãy đợi lượt tải hoặc xuất sách hiện tại hoàn tất."}), 409
@@ -1329,30 +1354,34 @@ def export_saved_chapters(job_id):
 
 @app.route("/api/crawl/<job_id>/epub")
 def read_epub_index(job_id):
-    path = output_path(job_id)
+    path = reading_output(job_id)
     if path.suffix != ".epub":
         return jsonify({"error": "Lượt tải này không xuất định dạng EPUB."}), 400
     try:
         data = epub_spine(path)
-        return jsonify({"title": data["title"], "chapters": [
+        response = jsonify({"title": data["title"], "revision": path.name, "chapters": [
             {"index": index, "title": item["title"]} for index, item in enumerate(data["chapters"])
         ]})
+        response.headers["Cache-Control"] = "no-store"
+        return response
     except Exception as exc:
         return jsonify({"error": f"Không đọc được EPUB: {exc}"}), 400
 
 
 @app.route("/api/crawl/<job_id>/epub/chapters/<int:index>")
 def read_epub_chapter(job_id, index):
-    path = output_path(job_id)
+    path = reading_output(job_id)
     try:
-        return jsonify(epub_chapter(path, index, f"/api/crawl/{job_id}/epub/images/"))
+        response = jsonify(epub_chapter(path, index, f"/api/crawl/{job_id}/epub/images/"))
+        response.headers["Cache-Control"] = "no-store"
+        return response
     except Exception as exc:
         return jsonify({"error": f"Không đọc được mục EPUB: {exc}"}), 400
 
 
 @app.route("/api/crawl/<job_id>/epub/images/<path:name>")
 def read_epub_image(job_id, name):
-    path = output_path(job_id)
+    path = reading_output(job_id)
     try:
         data, media = image_asset(path, name)
     except Exception:
@@ -1368,7 +1397,10 @@ def download_epub(job_id):
     if job_id not in jobs:
         return jsonify({"error": "Job not found"}), 404
     job = jobs[job_id]
-    return send_file(output_path(job_id), as_attachment=True, download_name=f"{job_id}.{job.get('format', 'epub')}")
+    path = reading_output(job_id)
+    response = send_file(path, as_attachment=True, download_name=f"{job_id}{path.suffix}", max_age=0)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/api/extract", methods=["POST"])

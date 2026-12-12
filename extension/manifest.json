@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "EpubCrawler",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Tải truyện thành EPUB, đọc thử và chỉnh sửa sách trong thư viện trên máy tính.",
   "icons": {
     "16": "icon16.png",
