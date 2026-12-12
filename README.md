@@ -11,7 +11,7 @@
 
 ![Thư viện truyện EpubCrawler](docs/images/04-library.png)
 
-**Đi nhanh đến mục cần xem:** [Cài đặt trên Windows](#cài-đặt-trên-windows-chỉ-làm-1-lần) · [Tải bộ truyện đầu tiên](#tải-bộ-truyện-đầu-tiên) · [Đọc sách, chỉnh sửa và nhập EPUB](#đọc-sách-chỉnh-sửa-và-nhập-epub) · [Mẹo dùng hằng ngày](#mẹo-dùng-hằng-ngày) · [Xử lý nhanh khi gặp sự cố](#xử-lý-nhanh-khi-gặp-sự-cố)
+**Đi nhanh đến mục cần xem:** [Cài đặt trên Windows](#cài-đặt-trên-windows-chỉ-làm-1-lần) · [Tải bộ truyện đầu tiên](#tải-bộ-truyện-đầu-tiên) · [Đọc sách, chỉnh sửa và nhập EPUB](#đọc-sách-chỉnh-sửa-và-nhập-epub) · [Mẹo dùng hằng ngày](#mẹo-dùng-hằng-ngày) · [Xử lý nhanh khi gặp sự cố](#xử-lý-nhanh-khi-gặp-sự-cố) · [Giấy phép & Miễn trừ trách nhiệm](#giấy-phép--tuyên-bố-miễn-trừ-trách-nhiệm)
 
 ---
 
@@ -114,6 +114,14 @@ Sau khi đã thiết lập vùng nội dung cho website, hãy mở đúng chươ
 
 - Chỉ tải nội dung bạn có quyền lưu trữ hoặc đọc cá nhân. Nếu website yêu cầu tài khoản, hãy đăng nhập ngay trong cửa sổ trình duyệt tải truyện riêng; không mở công khai ứng dụng ra mạng bên ngoài.
 - Đường dẫn thư mục lưu toàn bộ sách, bản nháp và lịch sử được hiển thị sẵn ở mục **Dữ liệu của bạn** trên trang [Thiết lập](http://localhost:5000/setup). Trước khi sao lưu hoặc chuyển sang máy khác, nhớ bấm **Thoát EpubCrawler** ở khay hệ thống rồi copy cả thư mục đó.
+
+---
+
+## Giấy phép & Tuyên bố miễn trừ trách nhiệm
+
+- **Chỉ phục vụ học tập, nghiên cứu (Phi thương mại):** Dự án được phát triển và chia sẻ chỉ với mục đích nghiên cứu kỹ thuật, học tập và sử dụng cá nhân phi thương mại. Nghiêm cấm mọi hành vi mua bán, thương mại hóa, kinh doanh dịch vụ hoặc khai thác vì mục đích sinh lợi khi chưa có sự đồng ý bằng văn bản của tác giả.
+- **Tôn trọng bản quyền nội dung:** Công cụ không chứa hay cung cấp bất kỳ nội dung truyện nào. Người dùng tự chịu hoàn toàn trách nhiệm trong việc tuân thủ luật bản quyền, quyền sở hữu trí tuệ và điều khoản sử dụng của các trang web; chỉ lưu trữ nội dung bạn có quyền hợp pháp và không phát tán lại tác phẩm có bản quyền.
+- **Miễn trừ trách nhiệm:** Phần mềm được cung cấp theo nguyên trạng (*"AS IS"*), không kèm bảo đảm nào. Tác giả không chịu trách nhiệm đối với mọi rủi ro pháp lý hoặc thiệt hại phát sinh từ việc sử dụng sai mục đích. Xem điều khoản đầy đủ trong tệp [LICENSE](LICENSE).
 
 ---
 
